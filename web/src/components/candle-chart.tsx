@@ -569,7 +569,7 @@ export function CandleChart({
         horzLines: { color: gridLineColor },
       },
       crosshair: {
-        mode: 1, // Magnet crosshair for smooth tracking
+        mode: 0, // Free crosshair so it doesn't snap onto EMA lines
       },
       rightPriceScale: {
         borderColor: borderColor,
@@ -651,6 +651,8 @@ export function CandleChart({
       lineWidth: 2,
       title: "50 EMA",
       priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
     })
     ema50Series.current = e50
 
@@ -659,6 +661,8 @@ export function CandleChart({
       lineWidth: 2,
       title: "200 EMA",
       priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
     })
     ema200Series.current = e200
 
