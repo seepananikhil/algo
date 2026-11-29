@@ -569,7 +569,7 @@ export function CandleChart({
         horzLines: { color: gridLineColor },
       },
       crosshair: {
-        mode: 0, // Free crosshair so it doesn't snap onto EMA lines
+        mode: 3, // MagnetOHLC: snaps crosshair directly to candle OHLC
       },
       rightPriceScale: {
         borderColor: borderColor,
