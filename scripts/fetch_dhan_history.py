@@ -161,6 +161,7 @@ def main():
     p.add_argument("--end", default=datetime.now(IST).strftime("%Y-%m-%d"), help="End date YYYY-MM-DD")
     p.add_argument("--indices", default="india_vix,sensex,nifty", help="Comma-separated: india_vix,sensex,nifty")
     p.add_argument("--options", action="store_true", help="Also fetch rolling 1m expired options (ATM)")
+    p.add_argument("--opt-symbols", default="SENSEX,NIFTY", help="Comma-separated option symbols: SENSEX,NIFTY")
     p.add_argument("--strikes", default="ATM", help="Comma-separated rolling strikes, e.g. ATM,ATM+3,ATM-2")
     args = p.parse_args()
 
@@ -176,9 +177,11 @@ def main():
 
     if args.options:
         strikes = [s.strip() for s in args.strikes.split(",") if s.strip()]
-        # SENSEX derivatives relaunched May 2023; NIFTY goes back 5 years
-        fetch_rolling_options("SENSEX", args.token, max(start_dt, datetime(2023, 5, 15)), end_dt, strikes)
-        fetch_rolling_options("NIFTY", args.token, start_dt, end_dt, strikes)
+        opt_syms = [x.strip().upper() for x in args.opt_symbols.split(",") if x.strip()]
+        if "SENSEX" in opt_syms:
+            fetch_rolling_options("SENSEX", args.token, max(start_dt, datetime(2023, 5, 15)), end_dt, strikes)
+        if "NIFTY" in opt_syms:
+            fetch_rolling_options("NIFTY", args.token, start_dt, end_dt, strikes)
 
 
 if __name__ == "__main__":
