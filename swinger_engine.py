@@ -1949,6 +1949,18 @@ def update_positions_and_scan():
     available_slots = max_slots - len(updated_positions)
     min_stars = HARD_MIN_STAR_RATING
     min_wick_ratio = HARD_MIN_WICK_RATIO
+    prior_leg1_symbols = {t.get("symbol") for t in trade_db.get("trades", []) if t.get("symbol")}
+
+    def _leg_params(target_sym, default_sleg):
+        if target_sym in prior_leg1_symbols:
+            return (
+                2,
+                "LEG2_TURNAROUND_WAVE",
+                float(cfg.get("leg2_initial_sl_pct", -8.0)),
+                float(cfg.get("leg2_be_trigger_pct", 10.0)),
+                float(cfg.get("leg2_trail_sl_pct", 18.0)),
+            )
+        return (1, default_sleg, initial_sl_pct, be_shield_trigger_pct, trail_pct)
 
     # --- EVALUATE COOLDOWN RADAR (WATCHLIST) FOR RETRACEMENT ENTRIES ---
     cur_wl_data = load_watchlist()
@@ -1995,8 +2007,9 @@ def update_positions_and_scan():
                 alloc_per_slot = HARD_BASE_POSITION_SIZE
                 qty = int(alloc_per_slot // w_close)
                 if qty > 0:
-                    initial_sl = round(w_close * (1.0 + initial_sl_pct / 100.0), 2)
-                    be_trigger = round(w_close * (1.0 + be_shield_trigger_pct / 100.0), 2)
+                    eff_leg, eff_sleg, eff_sl_pct, eff_be_pct, eff_tr_pct = _leg_params(w_sym, "LEG1_RETRACEMENT")
+                    initial_sl = round(w_close * (1.0 + eff_sl_pct / 100.0), 2)
+                    be_trigger = round(w_close * (1.0 + eff_be_pct / 100.0), 2)
                     tp_target = round(w_close * (1.0 + tp_target_pct / 100.0), 2)
                     cur_c_dt = (w_df.index[-1].strftime("%Y-%m-%d") if hasattr(w_df.index[-1], "strftime") else str(w_df.index[-1])[:10])
 
@@ -2028,16 +2041,16 @@ def update_positions_and_scan():
                         "unrealized_pnl": 0.0,
                         "unrealized_pnl_pct": 0.0,
                         "unrealized_pct": 0.0,
-                        "leg": 1,
-                        "strategy_leg": "LEG1_RETRACEMENT",
+                        "leg": eff_leg,
+                        "strategy_leg": eff_sleg,
                         "status": f"ACTIVE ({stars}-Star Retracement)",
                         "stars": stars,
                         "star_details": star_details,
-                        "exit_rule": f"Initial SL {initial_sl_pct:.0f}% - BE Shield @ +{be_shield_trigger_pct:.0f}% - Pyramid @ +20% - 50 EMA Vol Breakdown + {trail_pct:.0f}% Close Trail",
+                        "exit_rule": f"Initial SL {eff_sl_pct:.0f}% - BE Shield @ +{eff_be_pct:.0f}% - Pyramid @ +20% - 50 EMA Vol Breakdown + {eff_tr_pct:.0f}% Close Trail",
                         "ema20": round(w_ema20, 2),
                         "peak_price": round(w_close, 2)
                     }
-                    print(f"[Swinger Paper] NEW RADAR RETRACEMENT BUY (LEG 1): {w_sym} @ Rs.{w_close} (Retraced from Rs.{item.get('alert_price')}) | Qty: {qty}")
+                    print(f"[Swinger Paper] NEW RADAR RETRACEMENT BUY (LEG {eff_leg}): {w_sym} @ Rs.{w_close} (Retraced from Rs.{item.get('alert_price')}) | Qty: {qty}")
                     updated_positions.append(new_pos)
                     held_symbols.add(w_sym)
                     available_slots -= 1
@@ -2103,9 +2116,10 @@ def update_positions_and_scan():
                 alloc_per_slot = HARD_BASE_POSITION_SIZE
                 qty = int(alloc_per_slot // last_close)
                 if qty > 0:
+                    eff_leg, eff_sleg, eff_sl_pct, eff_be_pct, eff_tr_pct = _leg_params(sym, "LEG1_TURNAROUND")
                     trig_low = float(df["Low"].iloc[-1]) if ("Low" in df and len(df) > 0) else round(last_close * 0.95, 2)
-                    initial_sl = round(last_close * (1.0 + initial_sl_pct / 100.0), 2)
-                    be_trigger = round(last_close * (1.0 + be_shield_trigger_pct / 100.0), 2)
+                    initial_sl = round(last_close * (1.0 + eff_sl_pct / 100.0), 2)
+                    be_trigger = round(last_close * (1.0 + eff_be_pct / 100.0), 2)
                     tp_target = round(last_close * (1.0 + tp_target_pct / 100.0), 2)
                     
                     new_pos = {
@@ -2136,16 +2150,16 @@ def update_positions_and_scan():
                         "unrealized_pnl": 0.0,
                         "unrealized_pnl_pct": 0.0,
                         "unrealized_pct": 0.0,
-                        "leg": 1,
-                        "strategy_leg": "LEG1_TURNAROUND",
+                        "leg": eff_leg,
+                        "strategy_leg": eff_sleg,
                         "status": f"ACTIVE ({stars}-Star)",
                         "stars": stars,
                         "star_details": star_details,
-                        "exit_rule": f"Initial SL {initial_sl_pct:.0f}% - BE Shield @ +{be_shield_trigger_pct:.0f}% - Pyramid @ +20% - 50 EMA Vol Breakdown + {trail_pct:.0f}% Close Trail",
+                        "exit_rule": f"Initial SL {eff_sl_pct:.0f}% - BE Shield @ +{eff_be_pct:.0f}% - Pyramid @ +20% - 50 EMA Vol Breakdown + {eff_tr_pct:.0f}% Close Trail",
                         "ema20": round(float(df["EMA20"].iloc[-1]), 2) if "EMA20" in df else None,
                         "peak_price": round(last_close, 2)
                     }
-                    print(f"[Swinger Paper] NEW ELITE PAPER BUY (LEG 1): {sym} ({cand.get('name', sym)}) @ Rs.{last_close} [{stars}-Star Setup] | Qty: {qty} | Invested: Rs.{new_pos['invested']} | SL ({initial_sl_pct:.0f}%): Rs.{initial_sl}")
+                    print(f"[Swinger Paper] NEW ELITE PAPER BUY (LEG {eff_leg}): {sym} ({cand.get('name', sym)}) @ Rs.{last_close} [{stars}-Star Setup] | Qty: {qty} | Invested: Rs.{new_pos['invested']} | SL ({eff_sl_pct:.0f}%): Rs.{initial_sl}")
                     updated_positions.append(new_pos)
                     held_symbols.add(sym)
                     available_slots -= 1
