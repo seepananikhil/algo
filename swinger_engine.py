@@ -486,6 +486,64 @@ def fetch_chartink_signals(clause=None):
         print(f"[Swinger] Chartink query error: {e}")
     return []
 
+_dhan_eq_map = None
+
+def fetch_dhan_candles(symbol: str, years: int = 4):
+    """
+    Fetch official multi-year daily NSE OHLCV candles from DhanHQ v2 Historical API.
+    Replaces Yahoo Finance with accurate Indian broker data without hitting Kotak Neo order lines.
+    """
+    global _dhan_eq_map
+    try:
+        from scripts.dhan_auth import load_env_dict
+        env = load_env_dict()
+        tok = env.get("DHAN_ACCESS_TOKEN")
+        if not tok:
+            return None
+        if _dhan_eq_map is None:
+            map_path = ROOT / "scratch" / "dhan_nse_eq_map.json"
+            if map_path.exists():
+                _dhan_eq_map = json.loads(map_path.read_text(encoding="utf-8"))
+            else:
+                _dhan_eq_map = {}
+        clean_sym = symbol.upper().replace(".NS", "").replace(".BO", "").replace("NSE:", "").strip()
+        sec_id = _dhan_eq_map.get(clean_sym)
+        if not sec_id:
+            return None
+        end_dt = datetime.now(IST)
+        start_dt = end_dt - timedelta(days=int(years * 365))
+        res = requests.post(
+            "https://api.dhan.co/v2/charts/historical",
+            headers={"Content-Type": "application/json", "Accept": "application/json", "access-token": tok},
+            json={
+                "securityId": sec_id,
+                "exchangeSegment": "NSE_EQ",
+                "instrument": "EQUITY",
+                "expiryCode": 0,
+                "oi": False,
+                "fromDate": start_dt.strftime("%Y-%m-%d"),
+                "toDate": end_dt.strftime("%Y-%m-%d"),
+            },
+            timeout=12,
+        )
+        if res.status_code == 200:
+            hd = res.json()
+            ts_list = hd.get("timestamp", [])
+            if ts_list and len(ts_list) >= 30:
+                df = pd.DataFrame({
+                    "Date": [datetime.fromtimestamp(t, tz=IST).strftime("%Y-%m-%d") for t in ts_list],
+                    "Open": [round(float(x), 2) for x in hd["open"]],
+                    "High": [round(float(x), 2) for x in hd["high"]],
+                    "Low": [round(float(x), 2) for x in hd["low"]],
+                    "Close": [round(float(x), 2) for x in hd["close"]],
+                    "Volume": [int(x or 0) for x in hd.get("volume", [0] * len(ts_list))],
+                })
+                df["Date"] = pd.to_datetime(df["Date"])
+                return df.set_index("Date").sort_index()
+    except Exception as e:
+        print(f"[Swinger] Dhan historical error for {symbol}: {e}")
+    return None
+
 def fetch_yahoo_candles(symbol: str, years: int = 4):
     """
     Fetch multi-year daily OHLCV candles from Yahoo Finance.
@@ -561,7 +619,9 @@ def get_market_data(symbol):
             except Exception:
                 pass
         if df is None or df.empty or len(df) < 50 or is_stale:
-            fresh_df = fetch_yahoo_candles(symbol, years=2)
+            fresh_df = fetch_dhan_candles(symbol, years=2)
+            if fresh_df is None or fresh_df.empty:
+                fresh_df = fetch_yahoo_candles(symbol, years=2)
             if fresh_df is not None and not fresh_df.empty:
                 if df is None or df.empty or str(fresh_df.index[-1])[:10] >= str(df.index[-1])[:10]:
                     df = fresh_df
@@ -761,7 +821,9 @@ def get_stock_candles(symbol: str, from_date: str = None, to_date: str = None):
 
         # 1. Primary: Load progressive multi-year historical candles (up to 4 years) from Yahoo Finance (Zero hit to Kotak Neo orders)
         if df is None or df.empty or len(df) < 200:
-            recent_df = fetch_yahoo_candles(symbol, years=4)
+            recent_df = fetch_dhan_candles(symbol, years=4)
+            if recent_df is None or recent_df.empty:
+                recent_df = fetch_yahoo_candles(symbol, years=4)
 
         # 2. Secondary fallback: Kotak Neo Historical API (only for short recent delta if Yahoo unavailable)
         if recent_df is None or recent_df.empty:
@@ -2796,7 +2858,9 @@ def backtest_single_stock(symbol: str, initial_sl_pct: float = None, be_trigger_
     # fetch multi-year historical candles (up to 4 years / ~1000 bars) progressively from Yahoo Finance.
     # This prevents hitting Kotak Neo historical API and eliminates rate limit interference with live orders.
     if df is None or len(df) < 250:
-        y_df = fetch_yahoo_candles(resolved_sym, years=4)
+        y_df = fetch_dhan_candles(resolved_sym, years=4)
+        if y_df is None or y_df.empty:
+            y_df = fetch_yahoo_candles(resolved_sym, years=4)
         if y_df is not None and not y_df.empty:
             if df is not None and not df.empty:
                 df = df.copy()
