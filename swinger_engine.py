@@ -1308,6 +1308,80 @@ def scan_cooldown_radar(price_data, held_symbols=None):
     candidates.sort(key=lambda x: (not x["cooldown_ready"], abs(x["distance_to_ema20_pct"])))
     return candidates
 
+def score_signal_conviction(df):
+    """
+    Compute 0-100 Conviction Score safely (zero-division & NaN protected):
+      - 40 pts: Volume Surge Multiple (Vol / VolSMA50)
+      - 30 pts: Candle Wick Quality ((Close - Low) / (High - Low))
+      - 30 pts: 20-Day Momentum
+    """
+    if df is None or len(df) < 5:
+        return 0.0
+    try:
+        cur = df.iloc[-1]
+        c = float(cur.get("Close", 0.0) or 0.0)
+        h = float(cur.get("High", c) or c)
+        l = float(cur.get("Low", c) or c)
+        v = float(cur.get("Volume", 0.0) or 0.0)
+        vsma50 = float(df["Volume"].rolling(50, min_periods=10).mean().iloc[-1] or 0.0)
+        vr = (v / vsma50) if vsma50 > 0 else 1.0
+        rng = h - l
+        wick = ((c - l) / rng) if rng > 0 else 1.0
+        c20 = float(df["Close"].iloc[-21]) if len(df) >= 21 else float(df["Close"].iloc[0])
+        mom20 = ((c - c20) / c20 * 100.0) if c20 > 0 else 0.0
+        vol_pts = max(0.0, min(40.0, vr / 5.0 * 40.0))
+        wick_pts = max(0.0, min(30.0, wick * 30.0))
+        mom_pts = max(0.0, min(30.0, (mom20 + 10.0) / 30.0 * 30.0))
+        return round(vol_pts + wick_pts + mom_pts, 1)
+    except Exception:
+        return 0.0
+
+def try_leader_swap(updated_positions, closed_this_cycle, cfg, cand_score, new_sym):
+    """
+    Fail-safe Leader Rotation: If all slots are full and a top-tier breakout (>= leader_swap_min_score)
+    triggers, evict the single weakest stagnant position (non-runner, non-BE, held >= min_days, negative PnL).
+    """
+    if not cfg.get("leader_swap_enabled", True):
+        return False
+    min_score = float(cfg.get("leader_swap_min_score", 85.0))
+    min_days = int(cfg.get("leader_swap_min_days", 10))
+    if cand_score < min_score:
+        return False
+    candidates = [
+        (idx, p) for idx, p in enumerate(updated_positions)
+        if not p.get("runner_mode", False)
+        and not p.get("be_active", False)
+        and int(p.get("days_held", 0) or 0) >= min_days
+        and float(p.get("unrealized_pnl_pct", 0.0) or 0.0) < 0.0
+    ]
+    if not candidates:
+        return False
+    worst_idx, worst_pos = min(candidates, key=lambda x: float(x[1].get("unrealized_pnl_pct", 0.0) or 0.0))
+    evicted = updated_positions.pop(worst_idx)
+    exit_p = float(evicted.get("cmp", evicted.get("entry_price", 0.0)))
+    avg_p = float(evicted.get("avg_price", evicted.get("entry_price", exit_p)))
+    qty = int(evicted.get("current_qty", evicted.get("shares", 0)))
+    pnl = round((exit_p - avg_p) * qty + float(evicted.get("booked_pnl", 0.0)), 2)
+    pnl_pct = round(((exit_p / avg_p) - 1.0) * 100.0, 2) if avg_p > 0 else 0.0
+    print(f"[Swinger Paper] LEADER SWAP: Evicted {evicted['symbol']} ({pnl_pct:+.1f}%, {evicted.get('days_held', 0)}d) to fund {new_sym} (Score {cand_score})")
+    closed_this_cycle.append({
+        "symbol": evicted["symbol"],
+        "name": evicted.get("name", evicted["symbol"]),
+        "leg": evicted.get("leg", 1),
+        "strategy_leg": evicted.get("strategy_leg", "LEG1_TURNAROUND"),
+        "entry_date": evicted.get("entry_date", ""),
+        "exit_date": datetime.now(IST).strftime("%Y-%m-%d"),
+        "entry_price": evicted.get("entry_price", avg_p),
+        "avg_price": avg_p,
+        "exit_price": exit_p,
+        "qty": qty,
+        "reason": f"Leader Swap Rotation (Replaced by {new_sym}, Score {cand_score})",
+        "days_held": evicted.get("days_held", 0),
+        "pnl": pnl,
+        "pnl_pct": pnl_pct
+    })
+    return True
+
 def catchup_missed_leg1_signals(cfg, held_symbols, lookback_days=5):
     """
     Checks daily_signals.json history for missed weekday scan dates in the last `lookback_days`
@@ -1767,7 +1841,39 @@ def update_positions_and_scan():
                 })
                 continue
                 
-        # --- 5. CHECK TIME STOP (DISABLED / OPTIONAL ONLY IF CONFIGURED) ---
+        # --- 5. CHECK DEAD-MONEY TIME STOP (15 TRADING DAYS < +4%) & OPTIONAL MAX HOLD ---
+        dm_bars = int(cfg.get("dead_money_time_stop_bars", 15))
+        dm_min_pct = float(cfg.get("dead_money_min_gain_pct", 4.0))
+        if (
+            dm_bars > 0
+            and not pos.get("runner_mode", False)
+            and not pos.get("be_active", False)
+            and days_held >= dm_bars
+            and float(pos.get("unrealized_pnl_pct", 0.0) or 0.0) < dm_min_pct
+        ):
+            exit_price = cmp_price
+            rem_pnl = round((exit_price - avg_price) * pos["current_qty"], 2)
+            total_trade_pnl = round(pos.get("booked_pnl", 0.0) + rem_pnl, 2)
+            cur_pct = round(((exit_price / avg_price) - 1) * 100, 2)
+            print(f"[Swinger Paper] DEAD-MONEY TIME STOP ({dm_bars}d < +{dm_min_pct:.0f}%): {sym} @ Rs.{exit_price} ({cur_pct:+.1f}%). PnL: Rs.{total_trade_pnl}")
+            closed_this_cycle.append({
+                "symbol": sym,
+                "name": pos.get("name", sym),
+                "leg": pos.get("leg", 1),
+                "strategy_leg": pos.get("strategy_leg", "LEG1_TURNAROUND"),
+                "entry_date": pos["entry_date"],
+                "exit_date": datetime.now(IST).strftime("%Y-%m-%d"),
+                "entry_price": entry_price,
+                "avg_price": avg_price,
+                "exit_price": exit_price,
+                "qty": initial_qty,
+                "reason": f"DEAD_MONEY_PRUNED ({dm_bars}d < +{dm_min_pct:.0f}%)",
+                "days_held": days_held,
+                "pnl": total_trade_pnl,
+                "pnl_pct": cur_pct
+            })
+            continue
+
         if max_hold_days and days_held >= max_hold_days:
             exit_price = cmp_price
             rem_pnl = round((exit_price - avg_price) * pos["current_qty"], 2)
@@ -1818,9 +1924,8 @@ def update_positions_and_scan():
             if cs["nsecode"] not in existing_syms:
                 raw_signals.append(cs)
     
-    # --- FILL AVAILABLE SLOTS IN PAPER MODE ---
-    is_paper = str(cfg.get("mode", "paper")).lower() == "paper"
-    max_slots = 999 if is_paper else int(cfg.get("max_open_positions", 20))
+    # --- FILL AVAILABLE SLOTS (RESPECT HARD SLOT CAP + CONVICTION RANKING) ---
+    max_slots = int(cfg.get("max_open_positions", 12))
     available_slots = max_slots - len(updated_positions)
     min_stars = cfg.get("min_star_rating", 4)
     min_wick_ratio = float(cfg.get("min_wick_ratio", 0.65))
@@ -1965,6 +2070,13 @@ def update_positions_and_scan():
             gain = delta.clip(lower=0).ewm(com=13, min_periods=14).mean()
             loss = (-delta.clip(upper=0)).ewm(com=13, min_periods=14).mean()
             rsi_val = float((100 - (100 / (1 + (gain / (loss + 1e-9))))).iloc[-1]) if len(df) >= 15 else 55.0
+
+            # Score candidate and allow Leader Swap if slots are full on >= 85 score monster
+            cand_score = score_signal_conviction(trig_df)
+            cand["conviction_score"] = cand_score
+            if available_slots <= 0 and candle_gain_pct <= max_direct_gain and stars >= min_stars:
+                if try_leader_swap(updated_positions, closed_this_cycle, cfg, cand_score, sym):
+                    available_slots += 1
 
             # If slots are available and not overextended and stars qualified, enter directly
             if available_slots > 0 and candle_gain_pct <= max_direct_gain and stars >= min_stars:
@@ -2115,12 +2227,24 @@ def update_positions_and_scan():
             with open(radar_file, "w", encoding="utf-8") as f:
                 json.dump({"coiled": coiled_leg2, "updated_at": datetime.now(IST).isoformat()}, f, indent=2)
 
-            leg2_max_direct = float(cfg.get("leg2_max_direct_gain_pct", 7.0))
+            leg2_max_direct = float(cfg.get("leg2_max_direct_gain_pct", 10.0))
+            scored_leg2 = []
             for cand2 in trig_leg2:
                 sym2 = cand2["symbol"]
                 if sym2 in held_symbols:
                     continue
                 m_df2_chk = get_market_data(sym2)
+                cand2["_score"] = score_signal_conviction(m_df2_chk)
+                cand2["_df"] = m_df2_chk
+                scored_leg2.append(cand2)
+            scored_leg2.sort(key=lambda x: x.get("_score", 0.0), reverse=True)
+
+            for cand2 in scored_leg2:
+                sym2 = cand2["symbol"]
+                if sym2 in held_symbols:
+                    continue
+                m_df2_chk = cand2.get("_df")
+                cand2_score = cand2.get("_score", 0.0)
                 day_gain2 = 0.0
                 if m_df2_chk is not None and len(m_df2_chk) >= 2:
                     b_last = m_df2_chk.iloc[-1]
@@ -2141,6 +2265,10 @@ def update_positions_and_scan():
                 be2 = round(c_p * (1.0 + leg2_be_pct / 100.0), 2)
                 tp2 = round(c_p * 1.30, 2)
                 s_leg2 = cand2.get("strategy_leg", "LEG2_BASE_BREAKOUT")
+
+                if available_slots <= 0 and day_gain2 <= leg2_max_direct:
+                    if try_leader_swap(updated_positions, closed_this_cycle, cfg, cand2_score, sym2):
+                        available_slots += 1
 
                 # Enter directly only if slots exist and breakout candle is not overextended
                 if available_slots > 0 and day_gain2 <= leg2_max_direct:
