@@ -7,7 +7,7 @@
     "RAYMOND",
     "RAYMONDREL"
   ],
-  "strategy": "Phoenix Pure Breakout Swinger \u00b7 Backtest Calibrated (Leg 1 Turnaround + Leg 2 Base Breakout)",
+  "strategy": "Phoenix Leg 1 Pure Turnaround Swinger (swingernew · Blast from Lows · 15% SL · +15% BE Shield · 15d Dead-Money Stop)",
   "capital_allocated": 500000.0,
   "max_open_positions": 999,
   "base_position_size": 25000.0,
@@ -30,7 +30,7 @@
   "be_shield_enabled": true,
   "be_shield_trigger_pct": 15.0,
   "runner_trailing_stop_pct": 25.0,
-  "leg2_enabled": true,
+  "leg2_enabled": false,
   "leg2_only_from_leg1": false,
   "leg2_max_direct_gain_pct": 10.0,
   "leg2_min_leg1_gain_pct": 30.0,

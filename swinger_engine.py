@@ -91,6 +91,7 @@ HARD_DEAD_MONEY_MIN_GAIN_PCT = 4.0
 HARD_LEADER_SWAP_ENABLED = True
 HARD_LEADER_SWAP_MIN_SCORE = 85.0
 HARD_LEADER_SWAP_MIN_DAYS = 10
+HARD_LEG2_ENABLED = False
 
 DEFAULT_CONFIG = {
     "app_name": "Algo Astra Swinger Paper Pro",
@@ -1913,17 +1914,19 @@ def update_positions_and_scan():
 
         updated_positions.append(pos)
         
-    # --- SCAN CHARTINK FOR TODAY'S SIGNALS (LEG 1 + LEG 2) ---
-    print("[Swinger Paper] Fetching daily Chartink scanner signals (Leg 1 & Leg 2)...")
+    # --- SCAN CHARTINK FOR TODAY'S SIGNALS (LEG 1 ONLY - swingernew) ---
+    print("[Swinger Paper] Fetching daily Chartink scanner signals (Leg 1 - swingernew)...")
     raw_signals_leg1 = fetch_chartink_signals(cfg.get("scan_clause"))
     for s in raw_signals_leg1:
         s["leg"] = 1
         s["strategy_leg"] = "LEG1_TURNAROUND"
 
-    raw_signals_leg2 = fetch_chartink_signals(cfg.get("leg2_clause"))
-    for s in raw_signals_leg2:
-        s["leg"] = 2
-        s["strategy_leg"] = "LEG2_BASE_BREAKOUT"
+    raw_signals_leg2 = []
+    if HARD_LEG2_ENABLED:
+        raw_signals_leg2 = fetch_chartink_signals(cfg.get("leg2_clause"))
+        for s in raw_signals_leg2:
+            s["leg"] = 2
+            s["strategy_leg"] = "LEG2_BASE_BREAKOUT"
 
     raw_signals = raw_signals_leg1
     combined_signals = raw_signals_leg1 + raw_signals_leg2
@@ -2174,8 +2177,8 @@ def update_positions_and_scan():
                     "notes": reason_note
                 })
 
-    # --- FILL REMAINING SLOTS WITH LEG 2 HIGH-BASE BREAKOUT CANDIDATES ---
-    leg2_enabled = cfg.get("leg2_enabled", True)
+    # --- LEG 2 DISABLED (STATICALLY ENFORCED: LEG 1 ONLY) ---
+    leg2_enabled = HARD_LEG2_ENABLED
     leg2_sl_pct = cfg.get("leg2_initial_sl_pct", -12.0)
     leg2_be_pct = cfg.get("leg2_be_trigger_pct", 10.0)
     alloc_per_slot = HARD_BASE_POSITION_SIZE

@@ -163,6 +163,24 @@
       "status": "DRYING IN BASE"
     },
     {
+      "symbol": "WHIRLPOOL",
+      "name": "WHIRLPOOL",
+      "date": "2026-11-20",
+      "leg": 2,
+      "strategy_leg": "LEG2_POST_BLAST_PULLBACK",
+      "current_price": 819.5,
+      "base_high": 942.8,
+      "base_low": 774.05,
+      "surge_date": "2026-09-23",
+      "consol_days": 37,
+      "blast_vol_mult": 16.3,
+      "retrace_pct": 77.8,
+      "vol_dryup_ratio": 0.48,
+      "today_vol_mult": 0.2,
+      "trigger_sl": 815.0,
+      "status": "DRYING IN BASE"
+    },
+    {
       "symbol": "MRPL",
       "name": "MRPL",
       "date": "2026-11-20",
@@ -361,5 +379,5 @@
       "status": "DRYING IN BASE"
     }
   ],
-  "updated_at": "2026-12-04T01:15:32.504402+05:30"
+  "updated_at": "2026-12-04T15:41:42.192542+05:30"
 }
