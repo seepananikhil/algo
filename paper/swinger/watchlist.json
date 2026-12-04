@@ -1,26 +1,27 @@
 {
   "watchlist": [
     {
-      "symbol": "SAKSOFT",
-      "name": "Saksoft Limited",
+      "symbol": "RENUKA",
+      "name": "RENUKA",
       "alert_date": "2026-12-04",
-      "alert_price": 141.27,
-      "alert_gain_pct": 19.99,
-      "alert_rsi": 65.2,
-      "current_price": 141.27,
-      "current_rsi": 65.2,
-      "ema20": 125.6,
-      "distance_to_ema20_pct": 12.5,
+      "alert_price": 20.77,
+      "alert_gain_pct": 6.6,
+      "alert_rsi": 64.9,
+      "current_price": 20.77,
+      "current_rsi": 64.9,
+      "ema20": 18.81,
+      "distance_to_ema20_pct": 10.4,
       "pullback_pct": 0.0,
-      "target_pb_price": 132.36,
-      "blast_low": 118.99,
-      "stars": 5,
+      "target_pb_price": 20.22,
+      "blast_low": 19.14,
+      "stars": 4,
       "leg": 1,
       "cooldown_ready": false,
       "status": "OVEREXTENDED BLAST",
-      "notes": "Leg 1 Turnaround (+20.0%). 5-Star setup. Waiting for retracement to ~Rs.132.36 (or 20 EMA)."
+      "bars_waited": 0,
+      "notes": "swingernew (+6.6%, Vol 3.4x). Waiting for pullback to ~Rs.20.22"
     }
   ],
-  "last_updated": "2026-12-04T16:02:23.676280+05:30",
+  "last_updated": "2026-12-04T16:31:34.842358+05:30",
   "count": 1
 }

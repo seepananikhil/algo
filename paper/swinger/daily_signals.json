@@ -1,5 +1,5 @@
 {
-  "last_scan_time": "2026-12-04T16:00:32.599527+05:30",
+  "last_scan_time": "2026-12-04T16:31:35.940712+05:30",
   "count": 3,
   "signals": [
     {
@@ -9,7 +9,7 @@
       "bsecode": "590051",
       "close": 141.27,
       "per_chg": 19.99,
-      "volume": 20052278,
+      "volume": 20064782,
       "leg": 1,
       "strategy_leg": "LEG1_TURNAROUND"
     },
@@ -20,7 +20,7 @@
       "bsecode": "544225",
       "close": 34.11,
       "per_chg": 18.27,
-      "volume": 716507667,
+      "volume": 716513119,
       "leg": 1,
       "strategy_leg": "LEG1_TURNAROUND"
     },
@@ -31,7 +31,7 @@
       "bsecode": "532670",
       "close": 20.77,
       "per_chg": 6.57,
-      "volume": 51280302,
+      "volume": 51282327,
       "leg": 1,
       "strategy_leg": "LEG1_TURNAROUND"
     }
@@ -39,7 +39,7 @@
   "history": [
     {
       "date": "2026-12-04",
-      "scan_time": "2026-12-04T16:00:32.599527+05:30",
+      "scan_time": "2026-12-04T16:31:35.940712+05:30",
       "count": 3,
       "signals": [
         {
@@ -49,7 +49,7 @@
           "bsecode": "590051",
           "close": 141.27,
           "per_chg": 19.99,
-          "volume": 20052278,
+          "volume": 20064782,
           "leg": 1,
           "strategy_leg": "LEG1_TURNAROUND"
         },
@@ -60,7 +60,7 @@
           "bsecode": "544225",
           "close": 34.11,
           "per_chg": 18.27,
-          "volume": 716507667,
+          "volume": 716513119,
           "leg": 1,
           "strategy_leg": "LEG1_TURNAROUND"
         },
@@ -71,7 +71,7 @@
           "bsecode": "532670",
           "close": 20.77,
           "per_chg": 6.57,
-          "volume": 51280302,
+          "volume": 51282327,
           "leg": 1,
           "strategy_leg": "LEG1_TURNAROUND"
         }
