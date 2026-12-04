@@ -76,6 +76,22 @@ def resolve_symbol(symbol: str, available_keys=None) -> str:
                 return k
     return s
 
+# ==============================================================================
+# STATIC ENFORCED EDGE & RISK CONSTANTS (NON-CONFIGURABLE / FAIL-PROOF)
+# ==============================================================================
+HARD_MAX_OPEN_POSITIONS = 12
+HARD_BASE_POSITION_SIZE = 41666.0
+HARD_MIN_WICK_RATIO = 0.65
+HARD_MIN_STAR_RATING = 4
+HARD_MAX_DIRECT_ENTRY_GAIN_PCT = 0.0
+HARD_LEG2_MAX_DIRECT_GAIN_PCT = 10.0
+HARD_LEG2_BREAKOUT_VOL_MULT = 2.0
+HARD_DEAD_MONEY_TIME_STOP_BARS = 15
+HARD_DEAD_MONEY_MIN_GAIN_PCT = 4.0
+HARD_LEADER_SWAP_ENABLED = True
+HARD_LEADER_SWAP_MIN_SCORE = 85.0
+HARD_LEADER_SWAP_MIN_DAYS = 10
+
 DEFAULT_CONFIG = {
     "app_name": "Algo Astra Swinger Paper Pro",
     "enabled": True,
@@ -83,12 +99,13 @@ DEFAULT_CONFIG = {
     "blacklist": ["V2RETAIL"],
     "strategy": "Phoenix Breakout Swinger · Direct Trigger EOD Entry · 15% SL · +15% BE Shield · 25% Runner Trail",
     "capital_allocated": 500000.0,
-    "max_open_positions": 999,
-    "base_position_size": 25000.0,
+    "max_open_positions": HARD_MAX_OPEN_POSITIONS,
+    "base_position_size": HARD_BASE_POSITION_SIZE,
     "min_stock_price": 20.0,
     "min_market_cap_cr": 2000.0,
-    "max_direct_entry_gain_pct": 0.0,
-    "min_star_rating": 4,
+    "max_direct_entry_gain_pct": HARD_MAX_DIRECT_ENTRY_GAIN_PCT,
+    "min_star_rating": HARD_MIN_STAR_RATING,
+    "min_wick_ratio": HARD_MIN_WICK_RATIO,
     "require_below_ema200": True,
     "min_volume_surge_mult": 1.5,
     "min_candle_gain_pct": 5.0,
@@ -204,9 +221,8 @@ def compute_swinger_summary(trades, positions=None):
             
     cfg = load_config()
     base_cap = float(cfg.get("capital_allocated", 500000.0))
-    slot_size = float(cfg.get("base_position_size", 25000.0))
-    is_paper = str(cfg.get("mode", "paper")).lower() == "paper"
-    max_slots = 999 if is_paper else int(cfg.get("max_open_positions", 20))
+    slot_size = HARD_BASE_POSITION_SIZE
+    max_slots = HARD_MAX_OPEN_POSITIONS
 
     # Active positions integration
     if positions is None:
@@ -1341,10 +1357,10 @@ def try_leader_swap(updated_positions, closed_this_cycle, cfg, cand_score, new_s
     Fail-safe Leader Rotation: If all slots are full and a top-tier breakout (>= leader_swap_min_score)
     triggers, evict the single weakest stagnant position (non-runner, non-BE, held >= min_days, negative PnL).
     """
-    if not cfg.get("leader_swap_enabled", True):
+    if not HARD_LEADER_SWAP_ENABLED:
         return False
-    min_score = float(cfg.get("leader_swap_min_score", 85.0))
-    min_days = int(cfg.get("leader_swap_min_days", 10))
+    min_score = HARD_LEADER_SWAP_MIN_SCORE
+    min_days = HARD_LEADER_SWAP_MIN_DAYS
     if cand_score < min_score:
         return False
     candidates = [
@@ -1410,7 +1426,7 @@ def catchup_missed_leg1_signals(cfg, held_symbols, lookback_days=5):
             return []
 
         min_price = float(cfg.get("min_stock_price", 20.0))
-        min_wick = float(cfg.get("min_wick_ratio", 0.65))
+        min_wick = HARD_MIN_WICK_RATIO
         u_data = {}
         cache_p = ROOT / "scratch" / "universe_4y_prices.pkl"
         if cache_p.exists():
@@ -1841,9 +1857,9 @@ def update_positions_and_scan():
                 })
                 continue
                 
-        # --- 5. CHECK DEAD-MONEY TIME STOP (15 TRADING DAYS < +4%) & OPTIONAL MAX HOLD ---
-        dm_bars = int(cfg.get("dead_money_time_stop_bars", 15))
-        dm_min_pct = float(cfg.get("dead_money_min_gain_pct", 4.0))
+        # --- 5. CHECK DEAD-MONEY TIME STOP (STATIC: 15 TRADING DAYS < +4%) & OPTIONAL MAX HOLD ---
+        dm_bars = HARD_DEAD_MONEY_TIME_STOP_BARS
+        dm_min_pct = HARD_DEAD_MONEY_MIN_GAIN_PCT
         if (
             dm_bars > 0
             and not pos.get("runner_mode", False)
@@ -1924,11 +1940,11 @@ def update_positions_and_scan():
             if cs["nsecode"] not in existing_syms:
                 raw_signals.append(cs)
     
-    # --- FILL AVAILABLE SLOTS (RESPECT HARD SLOT CAP + CONVICTION RANKING) ---
-    max_slots = int(cfg.get("max_open_positions", 12))
+    # --- FILL AVAILABLE SLOTS (STATIC ENFORCED CAP + CONVICTION RANKING) ---
+    max_slots = HARD_MAX_OPEN_POSITIONS
     available_slots = max_slots - len(updated_positions)
-    min_stars = cfg.get("min_star_rating", 4)
-    min_wick_ratio = float(cfg.get("min_wick_ratio", 0.65))
+    min_stars = HARD_MIN_STAR_RATING
+    min_wick_ratio = HARD_MIN_WICK_RATIO
 
     # --- EVALUATE COOLDOWN RADAR (WATCHLIST) FOR RETRACEMENT ENTRIES ---
     cur_wl_data = load_watchlist()
@@ -1972,7 +1988,7 @@ def update_positions_and_scan():
 
             if retrace_hit and available_slots > 0:
                 stars, star_details = calculate_setup_star_rating(w_df, w_sym)
-                alloc_per_slot = cfg.get("base_position_size", 25000.0)
+                alloc_per_slot = HARD_BASE_POSITION_SIZE
                 qty = int(alloc_per_slot // w_close)
                 if qty > 0:
                     initial_sl = round(w_close * (1.0 + initial_sl_pct / 100.0), 2)
@@ -2047,7 +2063,7 @@ def update_positions_and_scan():
                 
             prev_close = float(df["Close"].iloc[-2]) if len(df) >= 2 else last_close
             candle_gain_pct = round(((last_close / prev_close) - 1.0) * 100.0, 2)
-            max_direct_gain = float(cfg.get("max_direct_entry_gain_pct", 10.0))
+            max_direct_gain = HARD_MAX_DIRECT_ENTRY_GAIN_PCT
             cur_ema20 = float(df["EMA20"].iloc[-1]) if "EMA20" in df else last_close
             dist_20 = round((last_close - cur_ema20) / cur_ema20 * 100.0, 1) if cur_ema20 > 0 else 0.0
             cur_c_dt = (df.index[-1].strftime("%Y-%m-%d") if hasattr(df.index[-1], "strftime") else str(df.index[-1])[:10]) if not df.empty else datetime.now(IST).strftime("%Y-%m-%d")
@@ -2080,7 +2096,7 @@ def update_positions_and_scan():
 
             # If slots are available and not overextended and stars qualified, enter directly
             if available_slots > 0 and candle_gain_pct <= max_direct_gain and stars >= min_stars:
-                alloc_per_slot = cfg.get("base_position_size", 25000.0)
+                alloc_per_slot = HARD_BASE_POSITION_SIZE
                 qty = int(alloc_per_slot // last_close)
                 if qty > 0:
                     trig_low = float(df["Low"].iloc[-1]) if ("Low" in df and len(df) > 0) else round(last_close * 0.95, 2)
@@ -2162,7 +2178,7 @@ def update_positions_and_scan():
     leg2_enabled = cfg.get("leg2_enabled", True)
     leg2_sl_pct = cfg.get("leg2_initial_sl_pct", -12.0)
     leg2_be_pct = cfg.get("leg2_be_trigger_pct", 10.0)
-    alloc_per_slot = cfg.get("base_position_size", 25000.0)
+    alloc_per_slot = HARD_BASE_POSITION_SIZE
     
     if leg2_enabled and cfg.get("enabled", True):
         try:
@@ -2227,7 +2243,7 @@ def update_positions_and_scan():
             with open(radar_file, "w", encoding="utf-8") as f:
                 json.dump({"coiled": coiled_leg2, "updated_at": datetime.now(IST).isoformat()}, f, indent=2)
 
-            leg2_max_direct = float(cfg.get("leg2_max_direct_gain_pct", 10.0))
+            leg2_max_direct = HARD_LEG2_MAX_DIRECT_GAIN_PCT
             scored_leg2 = []
             for cand2 in trig_leg2:
                 sym2 = cand2["symbol"]
