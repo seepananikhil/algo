@@ -12,6 +12,8 @@
   "trailing_mode": "ema20_5m",
   "sensex_trailing_mode": "ema20_5m",
   "nifty_trailing_mode": "ema20_5m",
+  "nifty_strike_mode": "otm100",
+  "sensex_strike_mode": "otm300",
   "setups": {
     "trend_runner": true,
     "vix_trap": true,

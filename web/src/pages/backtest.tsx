@@ -81,8 +81,8 @@ function forYear(data: Backtest, year: string, symbolFilter: "all" | "nifty" | "
 
   const nifty_trades = allTradesForYear.filter((t) => !(t.entry_price > 50000 || t.symbol === "SENSEX" || (t as any).engine?.includes("SENSEX")))
   const sensex_trades = allTradesForYear.filter((t) => t.entry_price > 50000 || t.symbol === "SENSEX" || (t as any).engine?.includes("SENSEX"))
-  const nifty_summary = computeInstrumentStats(nifty_trades, 25)
-  const sensex_summary = computeInstrumentStats(sensex_trades, 10)
+  const nifty_summary = computeInstrumentStats(nifty_trades, 65)
+  const sensex_summary = computeInstrumentStats(sensex_trades, 20)
 
   const pnl_leader = nifty_summary.total_rupees >= sensex_summary.total_rupees ? "NIFTY" : "SENSEX"
   const pf_leader = nifty_summary.profit_factor >= sensex_summary.profit_factor ? "NIFTY" : "SENSEX"
@@ -680,6 +680,25 @@ export function BacktestPage() {
                     )}
                   </div>
                 </div>
+
+                {/* ROW 2B: Option Entry/Exit + Real Rupee Gain */}
+                {Number((t as any).opt_entry || 0) > 0 && (
+                  <div className="flex items-center justify-between gap-2 text-[10.5px] font-mono min-w-0">
+                    <div className="flex items-center gap-1.5 text-muted-foreground truncate">
+                      <span className="text-[9.5px] uppercase tracking-wider text-sky-600 dark:text-sky-400 font-semibold">
+                        {(t as any).option || "Opt"}
+                      </span>
+                      <strong className="text-foreground">{Number((t as any).opt_entry).toFixed(1)}</strong>
+                      <span className="text-muted-foreground/50 text-[9px]">➔</span>
+                      <strong className={(t.pnl_rupees ?? 0) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}>
+                        {Number((t as any).opt_exit).toFixed(1)}
+                      </strong>
+                    </div>
+                    <span className={cn("font-bold", (t.pnl_rupees ?? 0) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
+                      {(t.pnl_rupees ?? 0) >= 0 ? `+₹${fmtNum(Math.round(t.pnl_rupees ?? 0))}` : `-₹${fmtNum(Math.abs(Math.round(t.pnl_rupees ?? 0)))}`}
+                    </span>
+                  </div>
+                )}
 
                 {/* ROW 3: Timing, SL, R-Multiple (Left) + Exit Reason Badge (Right) */}
                 <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-muted-foreground min-w-0 pt-0.5">

@@ -109,24 +109,6 @@
       "status": "DRYING IN BASE"
     },
     {
-      "symbol": "CYIENT",
-      "name": "CYIENT",
-      "date": "2026-11-20",
-      "leg": 2,
-      "strategy_leg": "LEG2_POST_BLAST_PULLBACK",
-      "current_price": 1155.5,
-      "base_high": 1226.72,
-      "base_low": 1065.8,
-      "surge_date": "2026-10-23",
-      "consol_days": 18,
-      "blast_vol_mult": 13.4,
-      "retrace_pct": 150.2,
-      "vol_dryup_ratio": 0.37,
-      "today_vol_mult": 1.4,
-      "trigger_sl": 1109.5,
-      "status": "DRYING IN BASE"
-    },
-    {
       "symbol": "ATGL",
       "name": "ATGL",
       "date": "2026-11-20",
@@ -379,5 +361,5 @@
       "status": "DRYING IN BASE"
     }
   ],
-  "updated_at": "2026-11-27T22:33:52.227847+05:30"
+  "updated_at": "2026-12-04T01:15:32.504402+05:30"
 }

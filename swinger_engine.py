@@ -520,27 +520,36 @@ def fetch_yahoo_candles(symbol: str, years: int = 4):
     return None
 
 def get_market_data(symbol):
-    """Fetch daily market data and compute indicators using cached/Yahoo candles without hitting Kotak order lines."""
+    """Fetch daily market data using Kotak Neo first for live/EOD NSE accuracy, with Yahoo Finance fallback."""
     try:
         df = None
+        today_str = datetime.now(IST).strftime("%Y-%m-%d")
+        is_stale = False
         if _candles_cache and symbol in _candles_cache:
-            df = _candles_cache[symbol]
-        if df is None or df.empty or len(df) < 50:
-            df = fetch_yahoo_candles(symbol, years=2)
-            if df is not None and not df.empty and _candles_cache is not None:
-                _candles_cache[symbol] = df
-        if (df is None or df.empty or len(df) < 50):
+            cached_df = _candles_cache[symbol]
+            if cached_df is not None and not cached_df.empty:
+                last_dt = str(cached_df.index[-1])[:10]
+                if last_dt < today_str:
+                    is_stale = True
+                df = cached_df
+        if df is None or df.empty or len(df) < 50 or is_stale:
             try:
                 from kotak_orders import get_kotak_candles
-                df = get_kotak_candles(symbol, days=330)
-                if df is not None and not df.empty and _candles_cache is not None:
-                    _candles_cache[symbol] = df
+                k_df = get_kotak_candles(symbol, days=330)
+                if k_df is not None and not k_df.empty:
+                    df = k_df
+                    is_stale = False
+                    if _candles_cache is not None:
+                        _candles_cache[symbol] = df
             except Exception:
                 pass
-        if df is None or df.empty or len(df) < 50:
-            df = get_kotak_candles(symbol, days=330)
-            if df is not None and not df.empty and _candles_cache is not None:
-                _candles_cache[symbol] = df
+        if df is None or df.empty or len(df) < 50 or is_stale:
+            fresh_df = fetch_yahoo_candles(symbol, years=2)
+            if fresh_df is not None and not fresh_df.empty:
+                if df is None or df.empty or str(fresh_df.index[-1])[:10] >= str(df.index[-1])[:10]:
+                    df = fresh_df
+                    if _candles_cache is not None:
+                        _candles_cache[symbol] = df
         if df is None or df.empty:
             return None
         df = df.copy()
@@ -620,6 +629,45 @@ _formatted_candles_cache = {}
 _synced_today_symbols = set()
 _last_sync_date = ""
 CANDLES_CACHE_FILE = ROOT / "paper" / "swinger" / "candles_cache.json"
+
+def save_candles_cache(priority_symbols=None):
+    """Persist refreshed candles for active/tracked symbols to candles_cache.json so restarts keep EOD data."""
+    if not _candles_cache:
+        return
+    try:
+        existing_keys = set()
+        if CANDLES_CACHE_FILE.exists():
+            try:
+                with open(CANDLES_CACHE_FILE, "r", encoding="utf-8") as f:
+                    existing_keys = set(json.load(f).keys())
+            except Exception:
+                pass
+        target_syms = existing_keys | set(priority_symbols or [])
+        payload = {}
+        for sym in sorted(target_syms):
+            df_s = _candles_cache.get(sym)
+            if df_s is None or df_s.empty:
+                continue
+            df_tail = df_s.tail(330).copy()
+            rows = []
+            for idx, row in df_tail.iterrows():
+                dt_str = idx.strftime("%Y-%m-%d") if hasattr(idx, "strftime") else str(idx)[:10]
+                rows.append({
+                    "Date": dt_str,
+                    "Open": round(float(row["Open"]), 2),
+                    "High": round(float(row["High"]), 2),
+                    "Low": round(float(row["Low"]), 2),
+                    "Close": round(float(row["Close"]), 2),
+                    "Volume": int(row.get("Volume", 0) or 0)
+                })
+            if rows:
+                payload[sym] = rows
+        if payload:
+            with open(CANDLES_CACHE_FILE, "w", encoding="utf-8") as f:
+                json.dump(payload, f)
+            print(f"[Swinger] Persisted {len(payload)} symbols to candles_cache.json")
+    except Exception as e:
+        print(f"[Swinger] Error saving candles_cache.json: {e}")
 
 def _warmup_universe_cache():
     global _candles_cache
@@ -1260,6 +1308,137 @@ def scan_cooldown_radar(price_data, held_symbols=None):
     candidates.sort(key=lambda x: (not x["cooldown_ready"], abs(x["distance_to_ema20_pct"])))
     return candidates
 
+def catchup_missed_leg1_signals(cfg, held_symbols, lookback_days=5):
+    """
+    Checks daily_signals.json history for missed weekday scan dates in the last `lookback_days`
+    and scans the local cached universe for Leg 1 breakout triggers that occurred on those dates.
+    Prevents 1-day blasts (e.g. TEJASNET on a skipped scan day) from being silently lost.
+    """
+    missed_candidates = []
+    try:
+        sig_data = load_daily_signals() if "load_daily_signals" in globals() else None
+        if sig_data is None:
+            sig_path = ROOT / "paper" / "swinger" / "daily_signals.json"
+            if sig_path.exists():
+                sig_data = json.loads(sig_path.read_text(encoding="utf-8"))
+            else:
+                sig_data = {}
+        recorded_dates = {h.get("date") for h in sig_data.get("history", []) if h.get("date")}
+        today_dt = datetime.now(IST).date()
+        missed_dates = set()
+        for offset in range(1, lookback_days + 1):
+            d = today_dt - timedelta(days=offset)
+            if d.weekday() < 5:  # Mon-Fri
+                d_str = d.strftime("%Y-%m-%d")
+                if d_str not in recorded_dates:
+                    missed_dates.add(d_str)
+        if not missed_dates:
+            return []
+
+        min_price = float(cfg.get("min_stock_price", 20.0))
+        min_wick = float(cfg.get("min_wick_ratio", 0.65))
+        u_data = {}
+        cache_p = ROOT / "scratch" / "universe_4y_prices.pkl"
+        if cache_p.exists():
+            with open(cache_p, "rb") as f:
+                u_data = pickle.load(f)
+        if _candles_cache:
+            for k, v in _candles_cache.items():
+                if k not in u_data or (v is not None and len(v) > len(u_data[k])):
+                    u_data[k] = v
+
+        # If cached universe is older than the missed dates, batch-refresh last 1mo via yfinance
+        max_missed = max(missed_dates)
+        sample_syms = [s for s in u_data.keys() if s not in held_symbols]
+        needs_refresh = False
+        if sample_syms:
+            sample_df = u_data[sample_syms[0]]
+            if sample_df is not None and not sample_df.empty and str(sample_df.index[-1])[:10] < max_missed:
+                needs_refresh = True
+        if needs_refresh and sample_syms:
+            try:
+                import yfinance as yf
+                ns_tickers = [f"{s}.NS" for s in sample_syms]
+                print(f"[Swinger Paper] Catch-up: batch-refreshing {len(ns_tickers)} symbols for missed dates {sorted(missed_dates)}...")
+                batch_df = yf.download(ns_tickers, period="1mo", group_by="ticker", progress=False, threads=True)
+                if batch_df is not None and not batch_df.empty:
+                    for s in sample_syms:
+                        tk = f"{s}.NS"
+                        if tk in batch_df.columns.get_level_values(0):
+                            sub = batch_df[tk].dropna(subset=["Close"])
+                            if not sub.empty:
+                                sub = sub.copy()
+                                sub.index = pd.to_datetime(sub.index).tz_localize(None)
+                                old_df = u_data[s].copy()
+                                old_df.index = pd.to_datetime(old_df.index).tz_localize(None)
+                                combined = pd.concat([old_df, sub])
+                                combined = combined[~combined.index.duplicated(keep="last")].sort_index()
+                                u_data[s] = combined
+            except Exception as yf_err:
+                print(f"[Swinger Paper] Catch-up yfinance refresh error: {yf_err}")
+
+        seen = set()
+        for sym, df in u_data.items():
+            if not sym or sym in held_symbols or sym in seen or df is None or len(df) < 100:
+                continue
+            df = df.copy()
+            if not isinstance(df.index, pd.DatetimeIndex):
+                df.index = pd.to_datetime(df.index)
+            df.index = df.index.tz_localize(None)
+            df = df.sort_index()
+            dt_strs = [d.strftime("%Y-%m-%d") for d in df.index]
+            hit_idxs = [idx for idx, ds in enumerate(dt_strs) if ds in missed_dates and idx >= 60]
+            if not hit_idxs:
+                continue
+
+            c = df["Close"].values
+            h = df["High"].values
+            l = df["Low"].values
+            o = df["Open"].values
+            v = df["Volume"].values
+            vol_sma60 = pd.Series(v).rolling(60, min_periods=20).mean().values
+            ema20 = pd.Series(c).ewm(span=20, adjust=False).mean().values
+            max_1000 = pd.Series(h).rolling(1000, min_periods=50).max().values
+            delta = pd.Series(c).diff()
+            gain = delta.clip(lower=0).ewm(com=13, min_periods=14).mean().values
+            loss = (-delta.clip(upper=0)).ewm(com=13, min_periods=14).mean().values
+            rsi = 100.0 - (100.0 / (1.0 + (gain / (loss + 1e-9))))
+
+            for i in hit_idxs:
+                if c[i] < min_price or c[i] <= o[i] or c[i] > max_1000[i] * 0.40:
+                    continue
+                if c[i] * v[i] < 25000000:
+                    continue
+                prev_c = c[i - 1]
+                if prev_c <= 0:
+                    continue
+                pct_chg = (c[i] - prev_c) / prev_c * 100.0
+                vr60 = (v[i] / vol_sma60[i]) if vol_sma60[i] > 0 else 0.0
+                rng = h[i] - l[i]
+                wick_ratio = ((c[i] - l[i]) / rng) if rng > 0 else 1.0
+                if wick_ratio < min_wick:
+                    continue
+
+                path_a = (pct_chg >= 10.0) and (vr60 > 3.5) and (rsi[i] > 54.0)
+                path_b = (pct_chg >= 5.0) and (vr60 >= 3.0) and (54.0 < rsi[i] <= 72.0) and (rsi[i - 1] <= 60.0) and (c[i] > ema20[i])
+                if path_a or path_b:
+                    seen.add(sym)
+                    missed_candidates.append({
+                        "nsecode": sym,
+                        "name": sym,
+                        "close": round(float(c[i]), 2),
+                        "per_chg": round(float(pct_chg), 2),
+                        "volume": int(v[i]),
+                        "date": dt_strs[i],
+                        "leg": 1,
+                        "strategy_leg": "LEG1_CATCHUP",
+                    })
+                    print(f"[Swinger Paper] CATCH-UP LEG 1 SIGNAL ({dt_strs[i]}): {sym} +{pct_chg:.1f}% (Vol {vr60:.1f}x, Wick {wick_ratio:.2f})")
+                    break
+    except Exception as e:
+        print(f"[Swinger Paper] Catch-up scan error: {e}")
+    return missed_candidates
+
 def update_positions_and_scan():
     """
     Main Daily Cycle:
@@ -1344,10 +1523,13 @@ def update_positions_and_scan():
             ema50 = pos.get("ema50")
             
         pos["cmp"] = round(cmp_price, 2)
+        pos["ltp"] = pos["cmp"]
         pos["invested"] = round(avg_price * current_qty, 2)
         pos["unrealized_pnl"] = round((cmp_price - avg_price) * current_qty, 2)
         pos["unrealized_pnl_pct"] = round(((cmp_price / avg_price) - 1) * 100, 2)
         pos["unrealized_pct"] = pos["unrealized_pnl_pct"]
+        pos["pnl"] = pos["unrealized_pnl"]
+        pos["pnl_pct"] = pos["unrealized_pnl_pct"]
         if ema20:
             pos["ema20"] = round(ema20, 2)
         if ema50:
@@ -1625,14 +1807,23 @@ def update_positions_and_scan():
     combined_signals = raw_signals_leg1 + raw_signals_leg2
     saved_sig = save_daily_signals(combined_signals)
     print(f"[Swinger Paper] Chartink returned {len(raw_signals_leg1)} Leg 1 and {len(raw_signals_leg2)} Leg 2 trigger candidates.")
+
+    # Catch up any missed trading days (e.g., if server missed a day's scan)
+    blacklist = set(cfg.get("blacklist", ["V2RETAIL"]))
+    held_symbols = {p["symbol"] for p in updated_positions} | blacklist
+    catchup_sigs = catchup_missed_leg1_signals(cfg, held_symbols, lookback_days=5)
+    if catchup_sigs:
+        existing_syms = {s.get("nsecode") or s.get("symbol") for s in raw_signals}
+        for cs in catchup_sigs:
+            if cs["nsecode"] not in existing_syms:
+                raw_signals.append(cs)
     
     # --- FILL AVAILABLE SLOTS IN PAPER MODE ---
     is_paper = str(cfg.get("mode", "paper")).lower() == "paper"
     max_slots = 999 if is_paper else int(cfg.get("max_open_positions", 20))
     available_slots = max_slots - len(updated_positions)
-    blacklist = set(cfg.get("blacklist", ["V2RETAIL"]))
-    held_symbols = {p["symbol"] for p in updated_positions} | blacklist
     min_stars = cfg.get("min_star_rating", 4)
+    min_wick_ratio = float(cfg.get("min_wick_ratio", 0.65))
 
     # --- EVALUATE COOLDOWN RADAR (WATCHLIST) FOR RETRACEMENT ENTRIES ---
     cur_wl_data = load_watchlist()
@@ -1759,9 +1950,15 @@ def update_positions_and_scan():
             b_low = float(df["Low"].iloc[-1]) if "Low" in df else round(last_close * 0.90, 2)
             retrace_frac = float(cfg.get("cooldown_target_retrace_pct", 30.0)) / 100.0
             target_pb = round(last_close - retrace_frac * (last_close - b_open), 2)
-            stars, star_details = calculate_setup_star_rating(df, sym)
+            trig_df = df.loc[:cand["date"]] if (cand.get("strategy_leg") == "LEG1_CATCHUP" and cand.get("date")) else df
+            if trig_df is None or len(trig_df) < 5:
+                trig_df = df
+            stars, star_details = calculate_setup_star_rating(trig_df, sym)
             cand["stars"] = stars
             cand["star_details"] = star_details
+            if star_details.get("wick_ratio", 1.0) < min_wick_ratio:
+                print(f"[Swinger Paper] REJECTED (Upper Wick Trap): {sym} wick_ratio={star_details.get('wick_ratio')} < {min_wick_ratio}")
+                continue
 
             # Calculate RSI
             delta = df["Close"].diff()
@@ -1872,6 +2069,16 @@ def update_positions_and_scan():
                     if m_df is not None and len(m_df) >= 50:
                         cur_bar = m_df.iloc[-1]
                         c_p = float(cur_bar["Close"])
+                        last_bar_dt = str(m_df.index[-1])[:10]
+                        today_dt_str = datetime.now(IST).strftime("%Y-%m-%d")
+                        if last_bar_dt < today_dt_str and sig.get("close"):
+                            c_p = float(sig["close"])
+                        h_p = float(cur_bar["High"])
+                        l_p = float(cur_bar["Low"])
+                        wick_r2 = ((c_p - l_p) / (h_p - l_p)) if (h_p - l_p) > 0 else 1.0
+                        if wick_r2 < min_wick_ratio:
+                            print(f"[Swinger Paper] REJECTED LEG 2 (Upper Wick Trap): {s_sym} wick_ratio={wick_r2:.2f} < {min_wick_ratio}")
+                            continue
                         vol_now = float(cur_bar.get("Volume", 0))
                         vol_sma = float(cur_bar.get("VolSMA60", 0)) or 1.0
                         vol_mult = round(vol_now / vol_sma, 1)
@@ -1908,10 +2115,23 @@ def update_positions_and_scan():
             with open(radar_file, "w", encoding="utf-8") as f:
                 json.dump({"coiled": coiled_leg2, "updated_at": datetime.now(IST).isoformat()}, f, indent=2)
 
+            leg2_max_direct = float(cfg.get("leg2_max_direct_gain_pct", 7.0))
             for cand2 in trig_leg2:
                 sym2 = cand2["symbol"]
                 if sym2 in held_symbols:
                     continue
+                m_df2_chk = get_market_data(sym2)
+                day_gain2 = 0.0
+                if m_df2_chk is not None and len(m_df2_chk) >= 2:
+                    b_last = m_df2_chk.iloc[-1]
+                    b_prev = m_df2_chk.iloc[-2]
+                    rng2 = float(b_last["High"]) - float(b_last["Low"])
+                    wick2 = ((float(b_last["Close"]) - float(b_last["Low"])) / rng2) if rng2 > 0 else 1.0
+                    if wick2 < min_wick_ratio:
+                        print(f"[Swinger Paper] REJECTED LEG 2 (Upper Wick Trap): {sym2} wick_ratio={wick2:.2f} < {min_wick_ratio}")
+                        continue
+                    if float(b_prev["Close"]) > 0:
+                        day_gain2 = round((float(b_last["Close"]) / float(b_prev["Close"]) - 1.0) * 100.0, 2)
                 c_p = cand2["current_price"]
                 qty2 = int(alloc_per_slot // c_p)
                 if qty2 <= 0:
@@ -1922,8 +2142,8 @@ def update_positions_and_scan():
                 tp2 = round(c_p * 1.30, 2)
                 s_leg2 = cand2.get("strategy_leg", "LEG2_BASE_BREAKOUT")
 
-                # If available slots exist, enter directly
-                if available_slots > 0:
+                # Enter directly only if slots exist and breakout candle is not overextended
+                if available_slots > 0 and day_gain2 <= leg2_max_direct:
                     new_pos2 = {
                         "symbol": sym2,
                         "name": sym2,
@@ -2022,6 +2242,10 @@ def update_positions_and_scan():
     if closed_this_cycle:
         trade_db["trades"].extend(closed_this_cycle)
     save_trades(trade_db, updated_positions)
+
+    # Persist refreshed EOD candles for active + watchlist symbols to disk
+    tracked_syms = [p.get("symbol") for p in updated_positions if p.get("symbol")] + [w.get("symbol") for w in remaining_wl if w.get("symbol")]
+    save_candles_cache(tracked_syms)
         # Telegram notifications disabled for swinger positions (FnO only)
         # try:
         #     from telegram_notifier import notify_swinger_trade_exit

@@ -1,75 +1,173 @@
 {
-  "last_scan_time": "2026-11-27T22:33:50.654607+05:30",
-  "count": 6,
+  "last_scan_time": "2026-12-04T01:13:55.088138+05:30",
+  "count": 3,
   "signals": [
     {
       "sr": 1,
-      "nsecode": "GRSE",
-      "name": "Garden Reach Shipbuilders & Engineers Ltd",
-      "bsecode": "542011",
-      "close": 2144,
-      "per_chg": 4.46,
-      "volume": 959191,
+      "nsecode": "COHANCE",
+      "name": "Cohance Lifesciences Ltd",
+      "bsecode": "543064",
+      "close": 520.45,
+      "per_chg": 7.06,
+      "volume": 16725994,
+      "leg": 1,
+      "strategy_leg": "LEG1_TURNAROUND"
+    },
+    {
+      "sr": 1,
+      "nsecode": "CYIENT",
+      "name": "Cyient Limited",
+      "bsecode": "532175",
+      "close": 1320.4,
+      "per_chg": 7.72,
+      "volume": 5961025,
       "leg": 2,
       "strategy_leg": "LEG2_BASE_BREAKOUT"
     },
     {
       "sr": 2,
-      "nsecode": "GMDCLTD",
-      "name": "Gujarat Mineral Development Corporation Limited",
-      "bsecode": "532181",
-      "close": 466,
-      "per_chg": 2.28,
-      "volume": 2105446,
-      "leg": 2,
-      "strategy_leg": "LEG2_BASE_BREAKOUT"
-    },
-    {
-      "sr": 3,
-      "nsecode": "TSFINV",
-      "name": "Tsf Investments Ltd",
-      "bsecode": "535060",
-      "close": 449.3,
-      "per_chg": 4.74,
-      "volume": 127188,
-      "leg": 2,
-      "strategy_leg": "LEG2_BASE_BREAKOUT"
-    },
-    {
-      "sr": 4,
-      "nsecode": "STARCEMENT",
-      "name": "Star Cement Ltd",
-      "bsecode": "540575",
-      "close": 176.63,
-      "per_chg": 3.14,
-      "volume": 413312,
-      "leg": 2,
-      "strategy_leg": "LEG2_BASE_BREAKOUT"
-    },
-    {
-      "sr": 5,
-      "nsecode": "TEXRAIL",
-      "name": "Texmaco Rail & Engineering Limited",
-      "bsecode": "533326",
-      "close": 124.85,
-      "per_chg": 5.76,
-      "volume": 9923257,
-      "leg": 2,
-      "strategy_leg": "LEG2_BASE_BREAKOUT"
-    },
-    {
-      "sr": 6,
-      "nsecode": "CONFIPET",
-      "name": "Confidence Petroleum India Ltd",
-      "bsecode": "526829",
-      "close": 69.33,
-      "per_chg": 8.99,
-      "volume": 6579675,
+      "nsecode": "EMUDHRA",
+      "name": "eMudhra Ltd",
+      "bsecode": "543533",
+      "close": 402.45,
+      "per_chg": 8.11,
+      "volume": 1302270,
       "leg": 2,
       "strategy_leg": "LEG2_BASE_BREAKOUT"
     }
   ],
   "history": [
+    {
+      "date": "2026-12-04",
+      "scan_time": "2026-12-04T01:13:55.088138+05:30",
+      "count": 3,
+      "signals": [
+        {
+          "sr": 1,
+          "nsecode": "COHANCE",
+          "name": "Cohance Lifesciences Ltd",
+          "bsecode": "543064",
+          "close": 520.45,
+          "per_chg": 7.06,
+          "volume": 16725994,
+          "leg": 1,
+          "strategy_leg": "LEG1_TURNAROUND"
+        },
+        {
+          "sr": 1,
+          "nsecode": "CYIENT",
+          "name": "Cyient Limited",
+          "bsecode": "532175",
+          "close": 1320.4,
+          "per_chg": 7.72,
+          "volume": 5961025,
+          "leg": 2,
+          "strategy_leg": "LEG2_BASE_BREAKOUT"
+        },
+        {
+          "sr": 2,
+          "nsecode": "EMUDHRA",
+          "name": "eMudhra Ltd",
+          "bsecode": "543533",
+          "close": 402.45,
+          "per_chg": 8.11,
+          "volume": 1302270,
+          "leg": 2,
+          "strategy_leg": "LEG2_BASE_BREAKOUT"
+        }
+      ]
+    },
+    {
+      "date": "2026-12-03",
+      "scan_time": "2026-12-03T23:54:43.857731+05:30",
+      "count": 5,
+      "signals": [
+        {
+          "sr": 1,
+          "nsecode": "COHANCE",
+          "name": "Cohance Lifesciences Ltd",
+          "bsecode": "543064",
+          "close": 520.45,
+          "per_chg": 7.06,
+          "volume": 16725994,
+          "leg": 1,
+          "strategy_leg": "LEG1_TURNAROUND"
+        },
+        {
+          "sr": 1,
+          "nsecode": "CYIENT",
+          "name": "Cyient Limited",
+          "bsecode": "532175",
+          "close": 1320.4,
+          "per_chg": 7.72,
+          "volume": 5961025,
+          "leg": 2,
+          "strategy_leg": "LEG2_BASE_BREAKOUT"
+        },
+        {
+          "sr": 2,
+          "nsecode": "TRITURBINE",
+          "name": "Triveni Turbine Limited",
+          "bsecode": "533655",
+          "close": 478.8,
+          "per_chg": 4.37,
+          "volume": 7156725,
+          "leg": 2,
+          "strategy_leg": "LEG2_BASE_BREAKOUT"
+        },
+        {
+          "sr": 3,
+          "nsecode": "BFUTILITIE",
+          "name": "Bf Utilities Limited",
+          "bsecode": "532430",
+          "close": 463.35,
+          "per_chg": 4.29,
+          "volume": 721212,
+          "leg": 2,
+          "strategy_leg": "LEG2_BASE_BREAKOUT"
+        },
+        {
+          "sr": 4,
+          "nsecode": "EMUDHRA",
+          "name": "eMudhra Ltd",
+          "bsecode": "543533",
+          "close": 402.45,
+          "per_chg": 8.11,
+          "volume": 1302270,
+          "leg": 2,
+          "strategy_leg": "LEG2_BASE_BREAKOUT"
+        }
+      ]
+    },
+    {
+      "date": "2026-12-02",
+      "scan_time": "2026-12-02T15:40:27.203468+05:30",
+      "count": 2,
+      "signals": [
+        {
+          "sr": 1,
+          "nsecode": "TECHNOE",
+          "name": "Techno Electric & Engineering Company Ltd",
+          "bsecode": "542141",
+          "close": 981.1,
+          "per_chg": 8.64,
+          "volume": 13655524,
+          "leg": 2,
+          "strategy_leg": "LEG2_BASE_BREAKOUT"
+        },
+        {
+          "sr": 2,
+          "nsecode": "DCXINDIA",
+          "name": "DCX Systems Ltd",
+          "bsecode": "543650",
+          "close": 150.1,
+          "per_chg": 3.28,
+          "volume": 3063181,
+          "leg": 2,
+          "strategy_leg": "LEG2_BASE_BREAKOUT"
+        }
+      ]
+    },
     {
       "date": "2026-11-27",
       "scan_time": "2026-11-27T22:33:50.654607+05:30",

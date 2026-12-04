@@ -147,23 +147,16 @@ def trigger_backtest_sync(reason: str = "manual") -> dict:
         try:
             import subprocess, sys, shutil
             print(f"[{datetime.now(IST)}] Starting backtest sync ({reason})...")
-            # If update_historical_data.py exists, run it
-            script = ROOT / "update_historical_data.py"
+            # Run 1m VIX + 1m BO real-option backtest generator (preserves opt_entry/opt_exit & prevents EOD-VIX overwrite)
+            script = ROOT / "scripts" / "generate_1m_vix_backtest_csvs.py"
             if script.exists():
                 res = subprocess.run([sys.executable, str(script)], capture_output=True, text=True)
                 if res.returncode == 0:
-                    nifty_10y = ROOT / "performance" / "nifty_10y_backtest_trades.csv"
-                    vix_file = ROOT / "performance" / "vix_trend_runner_trades.csv"
-                    if nifty_10y.exists():
-                        shutil.copy2(nifty_10y, vix_file)
-                    master_script = ROOT / "scripts" / "run_master_portfolio_backtest.py"
-                    if master_script.exists():
-                        subprocess.run([sys.executable, str(master_script)], capture_output=True, text=True)
                     with _cache_lock:
                         _backtest_cache.update(mtime=None, value=None)
                     with _sync_lock:
                         _sync_state["status"] = "completed"
-                        _sync_state["message"] = "Backtests updated successfully with latest data."
+                        _sync_state["message"] = "Backtests updated successfully with latest 1m VIX & real option data."
                         _sync_state["completed_at"] = datetime.now(IST).isoformat()
                         _sync_state["last_sync_date"] = datetime.now(IST).strftime("%Y-%m-%d")
                     print(f"[{datetime.now(IST)}] Backtest sync completed successfully.")
@@ -1114,6 +1107,7 @@ def trend_runner_forward_loop() -> None:
                     sl_mode="fixed",
                     lots=lots_cfg,
                     sizing_mode=sizing_cfg,
+                    strike_mode=str(port_cfg.get("nifty_strike_mode", "otm100")).lower(),
                     call_cutoff_time=str(nifty_ratchet.get("call_cutoff_time", "10:45")),
                     reentry_cooloff_bars=int(nifty_ratchet.get("reentry_cooloff_bars", 20)),
                     vix_th=float(nifty_ratchet.get("vix_th", 1.8)),
@@ -1343,6 +1337,7 @@ def sensex_runner_forward_loop() -> None:
                     sl_mode="fixed",
                     lots=lots_cfg,
                     sizing_mode=sizing_cfg,
+                    strike_mode=str(port_cfg.get("sensex_strike_mode", "otm300")).lower(),
                     call_cutoff_time=str(sx_ratchet.get("call_cutoff_time", "10:45")),
                     reentry_cooloff_bars=int(sx_ratchet.get("reentry_cooloff_bars", 20)),
                     r1_trigger=float(sx_ratchet.get("tier1_trigger_pts", 240.0)),
@@ -5646,8 +5641,10 @@ def combined_strategy_backtest_report(
             pnl_pts = round(float(r.get("pnl_points") or 0.0), 2)
             w_pts = round(float(r.get("weighted_pnl_points") or pnl_pts), 2)
             pts = w_pts if use_weighted else pnl_pts
-            opt_rs = round(pts * nifty_lot * option_delta, 2)
-            fut_rs = round(pts * nifty_lot, 2)
+            raw_opt_rs = r.get("pnl_rupees")
+            opt_rs = round(float(raw_opt_rs), 2) if raw_opt_rs not in (None, "") else round(pts * nifty_lot * option_delta, 2)
+            raw_fut_rs = r.get("futures_pnl_rupees")
+            fut_rs = round(float(raw_fut_rs), 2) if raw_fut_rs not in (None, "") else round(pts * nifty_lot, 2)
             parsed_trades.append({
                 "date": str(r.get("date", "")),
                 "symbol": "NIFTY",
@@ -5658,6 +5655,9 @@ def combined_strategy_backtest_report(
                 "target": round(float(r.get("target") or 0.0), 2),
                 "exit": str(r.get("exit_time", ""))[:5],
                 "exit_price": round(float(r.get("exit_price") or 0.0), 2),
+                "option": str(r.get("option") or ""),
+                "opt_entry": round(float(r.get("opt_entry") or 0.0), 2),
+                "opt_exit": round(float(r.get("opt_exit") or 0.0), 2),
                 "reason": str(r.get("exit_reason", "")),
                 "pnl_points": pts,
                 "base_points": pnl_pts,
@@ -5679,8 +5679,10 @@ def combined_strategy_backtest_report(
             pnl_pts = round(float(r.get("pnl_points") or 0.0), 2)
             w_pts = round(float(r.get("weighted_pnl_points") or pnl_pts), 2)
             pts = w_pts if use_weighted else pnl_pts
-            opt_rs = round(pts * sensex_lot * option_delta, 2)
-            fut_rs = round(pts * sensex_lot, 2)
+            raw_opt_rs = r.get("pnl_rupees")
+            opt_rs = round(float(raw_opt_rs), 2) if raw_opt_rs not in (None, "") else round(pts * sensex_lot * option_delta, 2)
+            raw_fut_rs = r.get("futures_pnl_rupees")
+            fut_rs = round(float(raw_fut_rs), 2) if raw_fut_rs not in (None, "") else round(pts * sensex_lot, 2)
             parsed_trades.append({
                 "date": str(r.get("date", "")),
                 "symbol": "SENSEX",
@@ -5691,6 +5693,9 @@ def combined_strategy_backtest_report(
                 "target": round(float(r.get("target") or 0.0), 2),
                 "exit": str(r.get("exit_time", ""))[:5],
                 "exit_price": round(float(r.get("exit_price") or 0.0), 2),
+                "option": str(r.get("option") or ""),
+                "opt_entry": round(float(r.get("opt_entry") or 0.0), 2),
+                "opt_exit": round(float(r.get("opt_exit") or 0.0), 2),
                 "reason": str(r.get("exit_reason", "")),
                 "pnl_points": pts,
                 "base_points": pnl_pts,
@@ -5746,8 +5751,8 @@ def combined_strategy_backtest_report(
 
     total_dyn_rs = round(sum(x["pnl_rupees"] for x in trades), 2)
     total_fut_rs = round(sum(x["futures_rupees"] for x in trades), 2)
-    total_base_rs = round(sum(float(x.get("base_points", x.get("pnl_points", 0.0))) * x.get("lot_size", 25) * option_delta for x in trades), 2)
-    base_norm_pts = round(total_base_rs / (25.0 * option_delta), 2)
+    total_base_rs = total_dyn_rs
+    base_norm_pts = round(sum(float(x.get("base_points", x.get("pnl_points", 0.0))) for x in trades), 2)
 
     nifty_trades = [t for t in trades if t.get("symbol") == "NIFTY"]
     sensex_trades = [t for t in trades if t.get("symbol") == "SENSEX"]
@@ -7308,19 +7313,19 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(combined_strategy_backtest_report(
                     ROOT / "performance" / "vix_trend_runner_trades.csv",
                     ROOT / "performance" / "sensex_backtest_trades.csv",
-                    nifty_lot=25, sensex_lot=10, option_delta=0.60, use_weighted=False, use_confluence=False
+                    nifty_lot=65, sensex_lot=20, option_delta=0.60, use_weighted=False, use_confluence=False
                 ))
             elif strategy in ("vix_trap_all", "vix_divergence_all", "vix_trap_combined"):
                 self._json(combined_strategy_backtest_report(
                     ROOT / "performance" / "vix_divergence_backtest_trades.csv",
                     ROOT / "performance" / "sensex_vix_divergence_trades.csv",
-                    nifty_lot=25, sensex_lot=10, option_delta=0.60, use_weighted=False
+                    nifty_lot=65, sensex_lot=20, option_delta=0.60, use_weighted=False
                 ))
             elif strategy in ("master_portfolio_all", "master_portfolio_combined"):
                 self._json(combined_strategy_backtest_report(
                     ROOT / "performance" / "master_portfolio_nifty_trades.csv",
                     ROOT / "performance" / "master_portfolio_sensex_trades.csv",
-                    nifty_lot=25, sensex_lot=10, option_delta=0.60, use_weighted=False, use_confluence=False
+                    nifty_lot=65, sensex_lot=20, option_delta=0.60, use_weighted=False, use_confluence=False
                 ))
             elif strategy in ("master_portfolio", "master_portfolio_nifty", "portfolio", "unified_master"):
                 self._json(master_portfolio_backtest_report("nifty"))
