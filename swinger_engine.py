@@ -86,7 +86,7 @@ HARD_MIN_STAR_RATING = 4
 HARD_MAX_DIRECT_ENTRY_GAIN_PCT = 0.0
 HARD_LEG2_MAX_DIRECT_GAIN_PCT = 10.0
 HARD_LEG2_BREAKOUT_VOL_MULT = 2.0
-HARD_DEAD_MONEY_TIME_STOP_BARS = 15
+HARD_DEAD_MONEY_TIME_STOP_BARS = 0
 HARD_DEAD_MONEY_MIN_GAIN_PCT = 4.0
 HARD_LEADER_SWAP_ENABLED = True
 HARD_LEADER_SWAP_MIN_SCORE = 85.0
@@ -277,7 +277,7 @@ def compute_swinger_summary(trades, positions=None):
 
     # Dynamic XIRR on active deployed margin
     active_base = max(tot_invested, 25000.0)
-    if period_years > 0:
+    if period_years > 0 and active_base > 0 and (active_base + tot_combined_pnl) > 0:
         active_xirr = round((((active_base + tot_combined_pnl) / active_base) ** (1.0 / period_years) - 1.0) * 100.0, 1)
     else:
         active_xirr = 0.0
