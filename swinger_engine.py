@@ -92,6 +92,8 @@ HARD_LEADER_SWAP_ENABLED = True
 HARD_LEADER_SWAP_MIN_SCORE = 85.0
 HARD_LEADER_SWAP_MIN_DAYS = 10
 HARD_LEG2_ENABLED = False
+HARD_INITIAL_SL_PCT = -10.0
+HARD_MIN_TURNOVER = 100000000
 
 DEFAULT_CONFIG = {
     "app_name": "Algo Astra Swinger Paper Pro",
@@ -1560,7 +1562,7 @@ def catchup_missed_leg1_signals(cfg, held_symbols, lookback_days=5):
             for i in hit_idxs:
                 if c[i] < min_price or c[i] <= o[i] or c[i] > max_1000[i] * 0.40:
                     continue
-                if c[i] * v[i] < 25000000:
+                if c[i] * v[i] < HARD_MIN_TURNOVER:
                     continue
                 prev_c = c[i - 1]
                 if prev_c <= 0:
@@ -1609,7 +1611,7 @@ def update_positions_and_scan():
     updated_positions = []
     closed_this_cycle = []
     
-    initial_sl_pct = cfg.get("initial_sl_pct", -20.0)
+    initial_sl_pct = HARD_INITIAL_SL_PCT
     be_shield_trigger_pct = cfg.get("be_shield_trigger_pct", 15.0)
     tp_target_pct = cfg.get("tp_target_pct", 30.0)
     vault_trigger_pct = cfg.get("profit_vault_trigger_pct", 50.0)
@@ -1740,9 +1742,9 @@ def update_positions_and_scan():
 
         # --- 1. CHECK TRIGGER CANDLE LOW STOP / BREAK-EVEN SHIELD STOP ---
         if not pos.get("runner_mode", False):
-            # Catastrophe Hard Circuit Breaker Stop (-20% Leg 1 / -15% Leg 2 flash-crash protection; normal SL is Close-only)
-            cat_mult = 0.85 if pos.get("leg") == 2 else 0.80
-            cat_pct_lbl = "-15%" if pos.get("leg") == 2 else "-20%"
+            # Catastrophe Hard Circuit Breaker Stop (-15% Intraday Flash-Crash Floor; normal Close SL is -10% Leg 1 / -8% Leg 2)
+            cat_mult = 0.85
+            cat_pct_lbl = "-15%"
             hard_floor = avg_price * cat_mult
             is_entry_day = str(pos.get("entry_date", ""))[:10] == datetime.now(IST).strftime("%Y-%m-%d")
             if not is_entry_day and day_low <= hard_floor and not pos.get("be_active", False):
