@@ -1680,7 +1680,8 @@ def update_positions_and_scan():
         if not pos.get("runner_mode", False):
             # Catastrophe Hard Circuit Breaker Stop (15% Drop Protection against intraday flash crashes)
             hard_floor = avg_price * 0.85
-            if day_low <= hard_floor and not pos.get("be_active", False):
+            is_entry_day = str(pos.get("entry_date", ""))[:10] == datetime.now(IST).strftime("%Y-%m-%d")
+            if not is_entry_day and day_low <= hard_floor and not pos.get("be_active", False):
                 exit_price = min(day_open, hard_floor)
                 trade_pnl = round((exit_price - avg_price) * current_qty, 2)
                 reason = "Catastrophe Stop (-15% Floor)"
