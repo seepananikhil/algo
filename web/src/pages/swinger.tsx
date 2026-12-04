@@ -1476,19 +1476,28 @@ export function SwingerPage() {
               </div>
             </div>
 
-            {/* Card 2: Net Realized Profit */}
-            <div className="rounded-xl border border-slate-200/80 bg-white p-3 shadow-2xs">
-              <div className="flex items-center justify-between text-slate-500 text-[11px] font-bold uppercase tracking-wider mb-1.5">
-                <span>Total Net Profit</span>
-                <Wallet className="size-3.5 text-emerald-600" />
-              </div>
-              <div className="text-lg sm:text-xl font-bold font-mono text-emerald-600 tracking-tight">
-                {summary.net_pnl != null ? `${summary.net_pnl >= 0 ? "+" : ""}₹${Math.round(summary.net_pnl).toLocaleString("en-IN")}` : "--"}
-              </div>
-              <div className="text-[11px] text-slate-500 font-medium mt-0.5">
-                Total ROI: <strong className="text-emerald-700 font-mono">{summary.total_pnl_pct != null ? `+${summary.total_pnl_pct.toFixed(1)}%` : "--"}</strong> on ₹{((summary.base_capital ?? 500000) / 100000).toFixed(1)}L
-              </div>
-            </div>
+            {/* Card 2: Combined Net Profit (Realized + Unrealized) */}
+            {(() => {
+              const realized = summary.net_pnl ?? 0
+              const combined = realized + totalUnrealizedPnl
+              const isPos = combined >= 0
+              return (
+                <div className="rounded-xl border border-slate-200/80 bg-white p-3 shadow-2xs">
+                  <div className="flex items-center justify-between text-slate-500 text-[11px] font-bold uppercase tracking-wider mb-1.5">
+                    <span>Total Net Profit</span>
+                    <Wallet className={`size-3.5 ${isPos ? "text-emerald-600" : "text-rose-600"}`} />
+                  </div>
+                  <div className={`text-lg sm:text-xl font-bold font-mono tracking-tight ${isPos ? "text-emerald-600" : "text-rose-600"}`}>
+                    {summary.net_pnl != null ? `${isPos ? "+" : "-"}₹${Math.abs(Math.round(combined)).toLocaleString("en-IN")}` : "--"}
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-medium mt-0.5 leading-tight">
+                    Real: <strong className={realized >= 0 ? "text-emerald-700 font-mono" : "text-rose-600 font-mono"}>{realized >= 0 ? "+" : "-"}₹{Math.abs(Math.round(realized)).toLocaleString("en-IN")}</strong>
+                    {" · "}
+                    Unrl: <strong className={totalUnrealizedPnl >= 0 ? "text-emerald-700 font-mono" : "text-rose-600 font-mono"}>{totalUnrealizedPnl >= 0 ? "+" : "-"}₹{Math.abs(Math.round(totalUnrealizedPnl)).toLocaleString("en-IN")}</strong>
+                  </div>
+                </div>
+              )
+            })()}
 
             {/* Card 3: Profit Factor */}
             <div className="rounded-xl border border-slate-200/80 bg-white p-3 shadow-2xs">
