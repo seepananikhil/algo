@@ -79,8 +79,8 @@ def resolve_symbol(symbol: str, available_keys=None) -> str:
 # ==============================================================================
 # STATIC ENFORCED EDGE & RISK CONSTANTS (NON-CONFIGURABLE / FAIL-PROOF)
 # ==============================================================================
-HARD_MAX_OPEN_POSITIONS = 12
-HARD_BASE_POSITION_SIZE = 41666.0
+HARD_MAX_OPEN_POSITIONS = 999
+HARD_BASE_POSITION_SIZE = 25000.0
 HARD_MIN_WICK_RATIO = 0.65
 HARD_MIN_STAR_RATING = 4
 HARD_MAX_DIRECT_ENTRY_GAIN_PCT = 0.0
