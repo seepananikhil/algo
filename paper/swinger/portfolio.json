@@ -260,7 +260,7 @@
     {
       "symbol": "TEJASNET",
       "name": "TEJASNET",
-      "entry_date": "2026-12-01",
+      "entry_date": "2026-12-03",
       "entry_price": 436.7,
       "avg_price": 436.7,
       "cmp": 429.0,
@@ -280,7 +280,7 @@
       "status": "ACTIVE (4-Star)",
       "runner_peak_price": 436.7,
       "runner_trail_sl": null,
-      "days_held": 3,
+      "days_held": 1,
       "booked_pnl": 0.0,
       "unrealized_pnl": -438.9,
       "unrealized_pnl_pct": -1.76,
@@ -458,5 +458,5 @@
   "total_open": 10,
   "total_invested": 273541.94,
   "total_unrealized_pnl": 14068.56,
-  "last_updated": "2026-12-04T16:05:48.125772+05:30"
+  "last_updated": "2026-12-04T16:14:54.446702+05:30"
 }

@@ -2111,7 +2111,7 @@ def update_positions_and_scan():
                     new_pos = {
                         "symbol": sym,
                         "name": cand.get("name", sym),
-                        "entry_date": cand.get("date", cur_c_dt),
+                        "entry_date": cur_c_dt,
                         "entry_price": round(last_close, 2),
                         "avg_price": round(last_close, 2),
                         "cmp": round(last_close, 2),
