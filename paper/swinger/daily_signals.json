@@ -1,6 +1,6 @@
 {
-  "last_scan_time": "2026-12-04T15:40:13.612077+05:30",
-  "count": 10,
+  "last_scan_time": "2026-12-04T16:00:32.599527+05:30",
+  "count": 3,
   "signals": [
     {
       "sr": 1,
@@ -9,7 +9,7 @@
       "bsecode": "590051",
       "close": 141.27,
       "per_chg": 19.99,
-      "volume": 20019388,
+      "volume": 20052278,
       "leg": 1,
       "strategy_leg": "LEG1_TURNAROUND"
     },
@@ -18,9 +18,9 @@
       "nsecode": "OLAELEC",
       "name": "Ola Electric Mobility Ltd",
       "bsecode": "544225",
-      "close": 34,
-      "per_chg": 17.89,
-      "volume": 716381900,
+      "close": 34.11,
+      "per_chg": 18.27,
+      "volume": 716507667,
       "leg": 1,
       "strategy_leg": "LEG1_TURNAROUND"
     },
@@ -29,95 +29,18 @@
       "nsecode": "RENUKA",
       "name": "Shree Renuka Sugars Limited",
       "bsecode": "532670",
-      "close": 20.78,
-      "per_chg": 6.62,
-      "volume": 51262646,
+      "close": 20.77,
+      "per_chg": 6.57,
+      "volume": 51280302,
       "leg": 1,
       "strategy_leg": "LEG1_TURNAROUND"
-    },
-    {
-      "sr": 1,
-      "nsecode": "TCPLPACK",
-      "name": "TCPL Packaging Ltd",
-      "bsecode": "523301",
-      "close": 4558,
-      "per_chg": 7.18,
-      "volume": 93631,
-      "leg": 2,
-      "strategy_leg": "LEG2_BASE_BREAKOUT"
-    },
-    {
-      "sr": 2,
-      "nsecode": "KAPSTON",
-      "name": "Kapston Services Ltd",
-      "bsecode": "535064",
-      "close": 634,
-      "per_chg": 5.22,
-      "volume": 375948,
-      "leg": 2,
-      "strategy_leg": "LEG2_BASE_BREAKOUT"
-    },
-    {
-      "sr": 3,
-      "nsecode": "PRECWIRE",
-      "name": "Precision Wires India Limited",
-      "bsecode": "523539",
-      "close": 417,
-      "per_chg": 8,
-      "volume": 2631480,
-      "leg": 2,
-      "strategy_leg": "LEG2_BASE_BREAKOUT"
-    },
-    {
-      "sr": 4,
-      "nsecode": "RBLBANK",
-      "name": "Rbl Bank Limited",
-      "bsecode": "540065",
-      "close": 408.9,
-      "per_chg": 4.85,
-      "volume": 10297144,
-      "leg": 2,
-      "strategy_leg": "LEG2_BASE_BREAKOUT"
-    },
-    {
-      "sr": 5,
-      "nsecode": "PARAGMILK",
-      "name": "Parag Milk Foods Limited",
-      "bsecode": "539889",
-      "close": 358,
-      "per_chg": 5.78,
-      "volume": 6699284,
-      "leg": 2,
-      "strategy_leg": "LEG2_BASE_BREAKOUT"
-    },
-    {
-      "sr": 6,
-      "nsecode": "SWANCORP",
-      "name": "Swan Corp Ltd",
-      "bsecode": "503310",
-      "close": 238.3,
-      "per_chg": 5.24,
-      "volume": 7792312,
-      "leg": 2,
-      "strategy_leg": "LEG2_BASE_BREAKOUT"
-    },
-    {
-      "sr": 7,
-      "nsecode": "NIITMTS",
-      "name": "NIIT Learning Systems Ltd",
-      "bsecode": "543952",
-      "close": 182.7,
-      "per_chg": 6.85,
-      "volume": 488895,
-      "leg": 2,
-      "strategy_leg": "LEG2_BASE_BREAKOUT"
     }
   ],
   "history": [
     {
       "date": "2026-12-04",
-      "scan_time": "2026-12-04T15:40:13.612077+05:30",
-      "count": 10,
+      "scan_time": "2026-12-04T16:00:32.599527+05:30",
+      "count": 3,
       "signals": [
         {
           "sr": 1,
@@ -126,7 +49,7 @@
           "bsecode": "590051",
           "close": 141.27,
           "per_chg": 19.99,
-          "volume": 20019388,
+          "volume": 20052278,
           "leg": 1,
           "strategy_leg": "LEG1_TURNAROUND"
         },
@@ -135,9 +58,9 @@
           "nsecode": "OLAELEC",
           "name": "Ola Electric Mobility Ltd",
           "bsecode": "544225",
-          "close": 34,
-          "per_chg": 17.89,
-          "volume": 716381900,
+          "close": 34.11,
+          "per_chg": 18.27,
+          "volume": 716507667,
           "leg": 1,
           "strategy_leg": "LEG1_TURNAROUND"
         },
@@ -146,88 +69,11 @@
           "nsecode": "RENUKA",
           "name": "Shree Renuka Sugars Limited",
           "bsecode": "532670",
-          "close": 20.78,
-          "per_chg": 6.62,
-          "volume": 51262646,
+          "close": 20.77,
+          "per_chg": 6.57,
+          "volume": 51280302,
           "leg": 1,
           "strategy_leg": "LEG1_TURNAROUND"
-        },
-        {
-          "sr": 1,
-          "nsecode": "TCPLPACK",
-          "name": "TCPL Packaging Ltd",
-          "bsecode": "523301",
-          "close": 4558,
-          "per_chg": 7.18,
-          "volume": 93631,
-          "leg": 2,
-          "strategy_leg": "LEG2_BASE_BREAKOUT"
-        },
-        {
-          "sr": 2,
-          "nsecode": "KAPSTON",
-          "name": "Kapston Services Ltd",
-          "bsecode": "535064",
-          "close": 634,
-          "per_chg": 5.22,
-          "volume": 375948,
-          "leg": 2,
-          "strategy_leg": "LEG2_BASE_BREAKOUT"
-        },
-        {
-          "sr": 3,
-          "nsecode": "PRECWIRE",
-          "name": "Precision Wires India Limited",
-          "bsecode": "523539",
-          "close": 417,
-          "per_chg": 8,
-          "volume": 2631480,
-          "leg": 2,
-          "strategy_leg": "LEG2_BASE_BREAKOUT"
-        },
-        {
-          "sr": 4,
-          "nsecode": "RBLBANK",
-          "name": "Rbl Bank Limited",
-          "bsecode": "540065",
-          "close": 408.9,
-          "per_chg": 4.85,
-          "volume": 10297144,
-          "leg": 2,
-          "strategy_leg": "LEG2_BASE_BREAKOUT"
-        },
-        {
-          "sr": 5,
-          "nsecode": "PARAGMILK",
-          "name": "Parag Milk Foods Limited",
-          "bsecode": "539889",
-          "close": 358,
-          "per_chg": 5.78,
-          "volume": 6699284,
-          "leg": 2,
-          "strategy_leg": "LEG2_BASE_BREAKOUT"
-        },
-        {
-          "sr": 6,
-          "nsecode": "SWANCORP",
-          "name": "Swan Corp Ltd",
-          "bsecode": "503310",
-          "close": 238.3,
-          "per_chg": 5.24,
-          "volume": 7792312,
-          "leg": 2,
-          "strategy_leg": "LEG2_BASE_BREAKOUT"
-        },
-        {
-          "sr": 7,
-          "nsecode": "NIITMTS",
-          "name": "NIIT Learning Systems Ltd",
-          "bsecode": "543952",
-          "close": 182.7,
-          "per_chg": 6.85,
-          "volume": 488895,
-          "leg": 2,
-          "strategy_leg": "LEG2_BASE_BREAKOUT"
         }
       ]
     },

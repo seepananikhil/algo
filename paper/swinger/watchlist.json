@@ -1,5 +1,26 @@
 {
-  "watchlist": [],
-  "last_updated": "2026-12-04T15:41:43.051601+05:30",
-  "count": 0
+  "watchlist": [
+    {
+      "symbol": "SAKSOFT",
+      "name": "Saksoft Limited",
+      "alert_date": "2026-12-04",
+      "alert_price": 141.27,
+      "alert_gain_pct": 19.99,
+      "alert_rsi": 65.2,
+      "current_price": 141.27,
+      "current_rsi": 65.2,
+      "ema20": 125.6,
+      "distance_to_ema20_pct": 12.5,
+      "pullback_pct": 0.0,
+      "target_pb_price": 132.36,
+      "blast_low": 118.99,
+      "stars": 5,
+      "leg": 1,
+      "cooldown_ready": false,
+      "status": "OVEREXTENDED BLAST",
+      "notes": "Leg 1 Turnaround (+20.0%). 5-Star setup. Waiting for retracement to ~Rs.132.36 (or 20 EMA)."
+    }
+  ],
+  "last_updated": "2026-12-04T16:02:23.676280+05:30",
+  "count": 1
 }
