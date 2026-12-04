@@ -1678,13 +1678,15 @@ def update_positions_and_scan():
 
         # --- 1. CHECK TRIGGER CANDLE LOW STOP / BREAK-EVEN SHIELD STOP ---
         if not pos.get("runner_mode", False):
-            # Catastrophe Hard Circuit Breaker Stop (15% Drop Protection against intraday flash crashes)
-            hard_floor = avg_price * 0.85
+            # Catastrophe Hard Circuit Breaker Stop (-20% Leg 1 / -15% Leg 2 flash-crash protection; normal SL is Close-only)
+            cat_mult = 0.85 if pos.get("leg") == 2 else 0.80
+            cat_pct_lbl = "-15%" if pos.get("leg") == 2 else "-20%"
+            hard_floor = avg_price * cat_mult
             is_entry_day = str(pos.get("entry_date", ""))[:10] == datetime.now(IST).strftime("%Y-%m-%d")
             if not is_entry_day and day_low <= hard_floor and not pos.get("be_active", False):
                 exit_price = min(day_open, hard_floor)
                 trade_pnl = round((exit_price - avg_price) * current_qty, 2)
-                reason = "Catastrophe Stop (-15% Floor)"
+                reason = f"Catastrophe Stop ({cat_pct_lbl} Floor)"
                 print(f"[Swinger Paper] CATASTROPHE STOP HIT for {sym} @ Rs.{exit_price} ({reason}). PnL: Rs.{trade_pnl}")
                 closed_this_cycle.append({
                     "symbol": sym,
