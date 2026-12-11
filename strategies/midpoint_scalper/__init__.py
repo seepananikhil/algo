@@ -15,3 +15,132 @@ import midpoint_strategy
 import backtest_midpoint_strategy
 
 __all__ = ["midpoint_strategy", "backtest_midpoint_strategy"]
+
+
+def midpoint_entry_signal(bars):
+    """Return the first eligible Scalper entry from completed minute candles."""
+    if len(bars) < 3:
+        return None
+    first, second, third = bars[:3]
+    high, low = first["high"], first["low"]
+    opening_mid = (high + low) / 2
+
+    def entry_at(index, sign, midpoint, kind, range_end=0):
+        bar = bars[index]
+        opening = bars[:range_end + 1]
+        return {"index": index, "sign": sign, "entry": bar["close"], "midpoint": midpoint,
+                "hm": bar["hm"], "kind": kind, "range_high": max(c["high"] for c in opening),
+                "range_low": min(c["low"] for c in opening), "range_fixed_at": bars[range_end]["hm"]}
+
+    if high - low >= 20:
+        if second["close"] > opening_mid and third["low"] <= opening_mid + 3:
+            if third["close"] > max(opening_mid, third["open"]):
+                return entry_at(2, 1, opening_mid, "BOUNCE")
+        elif second["close"] < opening_mid and third["high"] >= opening_mid - 3:
+            if third["close"] < min(opening_mid, third["open"]):
+                return entry_at(2, -1, opening_mid, "BOUNCE")
+
+    end, sign = None, None
+    for i in range(1, min(4, len(bars))):
+        bar = bars[i]
+        if bar["high"] > high and bar["close"] > bar["open"] and bar["close"] >= first["close"]:
+            end, sign = i, 1
+            break
+        if bar["low"] < low and bar["close"] < bar["open"] and bar["close"] <= first["close"]:
+            end, sign = i, -1
+            break
+        if i == 1 and first["close"] != first["open"]:
+            bias = 1 if first["close"] > first["open"] else -1
+            if bias * (bar["close"] - first["close"]) >= 0:
+                end, sign = i, bias
+                break
+    if end is None:
+        if len(bars) < 4 or high - low < 20 or abs(first["close"] - first["open"]) < 30:
+            return None
+        # A confirmed first-candle bounce takes precedence over a later breakout.
+        sign = 1 if first["close"] > first["open"] else -1
+        fourth = bars[3]
+        mid = sign * opening_mid
+        third_touch = third["low"] if sign == 1 else -third["high"]
+        third_edge = third["high"] if sign == 1 else -third["low"]
+        start = 3
+        if sign * first["close"] > mid > sign * second["close"] and third_touch <= mid + 3:
+            if sign * third["close"] > max(mid, sign * third["open"]):
+                if sign * fourth["close"] > max(sign * fourth["open"], third_edge):
+                    return entry_at(3, sign, opening_mid, "BOUNCE")
+                start = 4
+        end = 0
+    else:
+        while end < 4:
+            if end + 1 >= len(bars):
+                return None
+            bar = bars[end + 1]
+            if sign * bar["close"] <= max(sign * bar["open"], sign * bars[end]["close"]):
+                break
+            end += 1
+        start = max(2, end + 1)
+    swing = bars[:end + 1]
+    high = max(bar["high"] for bar in swing)
+    low = min(bar["low"] for bar in swing)
+    width = high - low
+    if width < 20:
+        return None
+    midpoint = (high + low) / 2
+    mid = sign * midpoint
+    edge = high if sign == 1 else -low
+    broke = False
+    for i in range(start, len(bars)):
+        bar, previous = bars[i], bars[i - 1]
+        if bar["hm"] > "10:00":
+            break
+        near = bar["low"] if sign == 1 else -bar["high"]
+        far = bar["high"] if sign == 1 else -bar["low"]
+        prev_near = previous["low"] if sign == 1 else -previous["high"]
+        opening, close = sign * bar["open"], sign * bar["close"]
+        if close > max(mid, opening) and (near <= mid + 3 or mid - 10 <= prev_near <= mid + 3):
+            return entry_at(i, sign, midpoint, "BOUNCE", end)
+        spread = max(0.01, far - near)
+        if not broke and bar["hm"] <= "09:35" and close > max(edge, opening):
+            if width <= 70 and (close - opening) / spread >= 0.50 and (far - close) / spread <= 0.15:
+                return entry_at(i, sign, midpoint, "IMP_BO", end)
+            if width > 70 and close - opening >= 15 and (far - close) / spread <= 0.10:
+                return entry_at(i, sign, midpoint, "IMP_BO_GT70", end)
+        if not broke and i <= start + 6 and close < min(mid - 6, opening):
+            broke = True
+            continue
+        if broke and i <= start + 8 and far >= mid - 3 and close <= mid:
+            if (far - max(opening, close)) / spread >= 0.35:
+                return entry_at(i, -sign, midpoint, "BRK_RETEST_REV", end)
+    return None
+
+
+def midpoint_trade_exit(bars, signal):
+    """Replay the exporter stop, target and trailing rules on closed candles."""
+    i, sign = signal["index"], signal["sign"]
+    entry, mid = sign * signal["entry"], sign * signal["midpoint"]
+    stop, target, best = entry - 30, entry + 80, entry
+    trailing = False
+    for j in range(i + 1, min(len(bars), i + 61)):
+        bar = bars[j]
+        adverse = bar["low"] if sign == 1 else -bar["high"]
+        favorable = bar["high"] if sign == 1 else -bar["low"]
+        if adverse <= stop:
+            return j, sign * stop, "TRAIL_STOP" if trailing else "STOP"
+        if favorable >= target:
+            return j, sign * target, "TARGET"
+        if j == i + 60:
+            return j, bar["close"], "TIME_EXIT"
+        best = max(best, favorable)
+        if best - entry >= 18:
+            stop = max(stop, min(entry + 5, mid - 3))
+            trailing = True
+        if best - entry >= 25:
+            if best - entry >= 45:
+                candidate = best - 4
+            elif j >= i + 6:
+                swing = min(b["low"] if sign == 1 else -b["high"] for b in bars[j - 5:j + 1])
+                candidate = min(swing - 2, best - 8)
+            else:
+                candidate = best - 10
+            stop = max(stop, entry + 5, candidate)
+    return None

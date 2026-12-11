@@ -7,7 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { StatCard } from "@/components/common"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { BarChart2, Calendar, ChevronDown, ChevronLeft, ChevronRight, Clock, RefreshCw, TrendingUp } from "lucide-react"
+import { AlertTriangle, BarChart2, Calendar, ChevronDown, ChevronLeft, ChevronRight, Clock, RefreshCw, TrendingUp } from "lucide-react"
 import { toast } from "sonner"
 import { fmtNum, fmtPts, pnlClass, prettyReason, usePoll, postJSON, getJSON, type Backtest } from "@/lib/api"
 import { TravelCalendarPopup } from "@/components/travel-calendar-popup"
@@ -267,13 +267,111 @@ function getExitReasonBadge(reason: string) {
 }
 
 type MainStrategy = "master_portfolio" | "trend_runner" | "vix_trap" | "the_scalper" | "pivot_runner"
+type ScalperSubTab = "overall" | "scalp_1m" | "ema_15m" | "midpoint" | "key_levels"
 type AnalyticsView = "stats" | "terminal"
+
+interface DrawdownPeriod {
+  peakDate: string
+  troughDate: string
+  recoveryDate: string
+  ddPts: number
+  ddRs: number
+  toTroughDays: number
+  totalDays: number
+  tradesCount: number
+}
+
+function computeDrawdownPeriods(trades: any[]): DrawdownPeriod[] {
+  if (!trades || trades.length === 0) return []
+  const byDate = new Map<string, { pts: number; rs: number; count: number }>()
+  for (const t of trades) {
+    const d = String(t.date || "").slice(0, 10)
+    if (!d) continue
+    const cur = byDate.get(d) ?? { pts: 0, rs: 0, count: 0 }
+    cur.pts += Number(t.pnl_points ?? 0)
+    cur.rs += Number(t.pnl_rupees ?? t.futures_pnl_rupees ?? 0)
+    cur.count += 1
+    byDate.set(d, cur)
+  }
+  const days = Array.from(byDate.entries()).sort((a, b) => a[0].localeCompare(b[0]))
+  const diffDays = (a: string, b: string) =>
+    Math.max(0, Math.round((new Date(b).getTime() - new Date(a).getTime()) / 86400000))
+
+  const periods: DrawdownPeriod[] = []
+  let eqPts = 0
+  let eqRs = 0
+  let peakPts = 0
+  let peakRs = 0
+  let peakDate = days[0]?.[0] ?? ""
+  let inDd = false
+  let troughPts = 0
+  let troughRs = 0
+  let troughDate = peakDate
+  let ddTrades = 0
+
+  for (const [d, v] of days) {
+    eqPts += v.pts
+    eqRs += v.rs
+    if (eqRs >= peakRs) {
+      if (inDd && troughRs < 0) {
+        periods.push({
+          peakDate,
+          troughDate,
+          recoveryDate: d,
+          ddPts: Math.round(troughPts * 10) / 10,
+          ddRs: Math.round(troughRs),
+          toTroughDays: diffDays(peakDate, troughDate),
+          totalDays: diffDays(peakDate, d),
+          tradesCount: ddTrades,
+        })
+      }
+      peakPts = eqPts
+      peakRs = eqRs
+      peakDate = d
+      inDd = false
+      troughPts = 0
+      troughRs = 0
+      troughDate = d
+      ddTrades = 0
+    } else {
+      inDd = true
+      ddTrades += v.count
+      const curDdRs = eqRs - peakRs
+      const curDdPts = eqPts - peakPts
+      if (curDdRs < troughRs) {
+        troughRs = curDdRs
+        troughPts = curDdPts
+        troughDate = d
+      }
+    }
+  }
+  if (inDd && troughRs < 0 && days.length > 0) {
+    const lastD = days[days.length - 1][0]
+    periods.push({
+      peakDate,
+      troughDate,
+      recoveryDate: "Ongoing",
+      ddPts: Math.round(troughPts * 10) / 10,
+      ddRs: Math.round(troughRs),
+      toTroughDays: diffDays(peakDate, troughDate),
+      totalDays: diffDays(peakDate, lastD),
+      tradesCount: ddTrades,
+    })
+  }
+  return periods.sort((a, b) => a.ddRs - b.ddRs).slice(0, 10)
+}
 
 export function BacktestPage() {
   const [mainStrategy, setMainStrategy] = useState<MainStrategy>(() => {
     const saved = localStorage.getItem("backtest_main_strategy") as MainStrategy
-    if (saved === "master_portfolio" || saved === "trend_runner" || saved === "vix_trap" || saved === "the_scalper") return saved
-    return "master_portfolio"
+    if (saved === "trend_runner" || saved === "the_scalper") return saved
+    return "trend_runner"
+  })
+
+  const [scalperSubTab, setScalperSubTab] = useState<ScalperSubTab>(() => {
+    const saved = localStorage.getItem("backtest_scalper_subtab") as ScalperSubTab
+    if (saved === "overall" || saved === "ema_15m" || saved === "midpoint" || saved === "key_levels") return saved
+    return "scalp_1m"
   })
 
   const [analyticsView, setAnalyticsView] = useState<AnalyticsView>(() => {
@@ -281,6 +379,7 @@ export function BacktestPage() {
     if (saved === "stats" || saved === "terminal") return saved
     return "stats"
   })
+  const [midpointView, setMidpointView] = useState<"confirmation" | "saved">("confirmation")
   const [sessionSymbol, setSessionSymbol] = useState<"NIFTY" | "SENSEX" | null>(null)
   const [sessionInstrumentTab, setSessionInstrumentTab] = useState<"ALL" | "NIFTY" | "SENSEX">("ALL")
   const [monthlyInstrument, setMonthlyInstrument] = useState<"ALL" | "NIFTY" | "SENSEX">("ALL")
@@ -294,13 +393,17 @@ export function BacktestPage() {
     } else if (mainStrategy === "trend_runner") {
       return "/api/backtest?strategy=trend_runner_all"
     } else if (mainStrategy === "the_scalper") {
+      if (scalperSubTab === "overall") return "/api/backtest?strategy=the_scalper_portfolio"
+      if (scalperSubTab === "ema_15m") return "/api/backtest?strategy=the_scalper_15m_ema"
+      if (scalperSubTab === "midpoint") return "/api/backtest?strategy=" + (midpointView === "confirmation" ? "midpoint_confirmation" : "midpoint")
+      if (scalperSubTab === "key_levels") return "/api/backtest?strategy=the_scalper_key_levels"
       return "/api/backtest?strategy=the_scalper_all"
     } else if (mainStrategy === "pivot_runner") {
       return "/api/backtest?strategy=pivot_runner"
     } else {
       return "/api/backtest?strategy=vix_trap_all"
     }
-  }, [mainStrategy])
+  }, [mainStrategy, scalperSubTab, midpointView])
 
   const { data: raw, loading, error, reload } = usePoll<Backtest>(apiUrl, 0)
   const [isSyncing, setIsSyncing] = useState(false)
@@ -309,7 +412,8 @@ export function BacktestPage() {
     try {
       setIsSyncing(true)
       toast.info("Triggering background historical backtest update...")
-      const data = await postJSON<{ ok?: boolean; running?: boolean; message?: string }>("/api/backtest/sync", {})
+      const strategy = new URLSearchParams(apiUrl?.split("?")[1]).get("strategy")
+      const data = await postJSON<{ ok?: boolean; running?: boolean; message?: string }>("/api/backtest/sync", { strategy })
       toast.success(data.message || "Update started. Syncing...")
       const pollTimer = setInterval(async () => {
         try {
@@ -318,7 +422,7 @@ export function BacktestPage() {
             clearInterval(pollTimer)
             setIsSyncing(false)
             if (s.success || s.status === "completed") {
-              toast.success("Master backtests successfully regenerated!")
+              toast.success(s.message || "Backtests updated")
               reload()
             } else {
               toast.error(s.message || "Backtest update failed")
@@ -442,6 +546,8 @@ export function BacktestPage() {
     return "NIFTY"
   }, [sessionSymbol, sessionInstrumentTab, pickedTrades, selectedTradeIndex])
 
+  const drawdownPeriods = useMemo(() => computeDrawdownPeriods(data?.trades ?? []), [data?.trades])
+
   const activeTrade = useMemo(() => {
     return pickedTrades[selectedTradeIndex] || pickedTrades[0] || null
   }, [pickedTrades, selectedTradeIndex])
@@ -452,13 +558,21 @@ export function BacktestPage() {
     } else if (mainStrategy === "trend_runner") {
       return activeChartSymbol === "SENSEX" ? "sensex_runner" : "trend_runner"
     } else if (mainStrategy === "the_scalper") {
+      if (scalperSubTab === "ema_15m") return "the_scalper_15m_ema"
+      if (scalperSubTab === "midpoint") return midpointView === "confirmation" ? "midpoint_confirmation" : "midpoint"
+      if (scalperSubTab === "key_levels") return activeChartSymbol === "SENSEX" ? "sensex_key_levels" : "nifty_key_levels"
+      if (scalperSubTab === "overall") {
+        const lbl = String((activeTrade as any)?.strategy_label || "").toLowerCase()
+        if (lbl.includes("midpoint")) return "midpoint"
+        if (lbl.includes("key")) return activeChartSymbol === "SENSEX" ? "sensex_key_levels" : "nifty_key_levels"
+      }
       return activeChartSymbol === "SENSEX" ? "the_scalper_sensex" : "the_scalper_nifty"
     } else if (mainStrategy === "pivot_runner") {
       return activeChartSymbol === "SENSEX" ? "pivot_runner_sensex" : "pivot_runner_nifty"
     } else {
       return activeChartSymbol === "SENSEX" ? "sensex_vix_divergence" : "vix_divergence"
     }
-  }, [mainStrategy, activeChartSymbol])
+  }, [mainStrategy, scalperSubTab, midpointView, activeChartSymbol, activeTrade])
 
   const sessionNetPts = useMemo(() => {
     return filteredPickedTrades.reduce((acc, t) => acc + (t.pnl_points ?? 0), 0)
@@ -801,9 +915,7 @@ export function BacktestPage() {
           {/* Strategy Switcher: Clean, calm segmented control */}
           <div className="flex items-center p-0.5 bg-muted/40 rounded-lg border border-border/40">
             {[
-              { id: "master_portfolio", label: "Apex Duo (Trend + Trap)" },
               { id: "trend_runner", label: "Trend Runner" },
-              { id: "vix_trap", label: "VIX Trap" },
               { id: "the_scalper", label: "The Scalper" },
             ].map((s) => (
               <button
@@ -826,6 +938,52 @@ export function BacktestPage() {
               </button>
             ))}
           </div>
+
+          {mainStrategy === "the_scalper" && (
+            <div className="flex items-center p-0.5 bg-muted/30 rounded-lg border border-border/40">
+              {[
+                { id: "overall", label: "All (No Overlap)" },
+                { id: "scalp_1m", label: "1m Scalper" },
+                { id: "midpoint", label: "50% Midpoint" },
+                { id: "key_levels", label: "Key Levels" },
+                { id: "ema_15m", label: "15m EMA 9/21" },
+              ].map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => {
+                    setScalperSubTab(sub.id as ScalperSubTab)
+                    localStorage.setItem("backtest_scalper_subtab", sub.id)
+                    setSessionInstrumentTab("ALL")
+                    setSessionSymbol(null)
+                    setSelectedTradeIndex(0)
+                  }}
+                  className={cn(
+                    "px-2.5 py-1 text-xs font-medium rounded transition-all cursor-pointer",
+                    scalperSubTab === sub.id
+                      ? "bg-primary/15 text-primary shadow-2xs font-bold border border-primary/30"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {sub.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {mainStrategy === "the_scalper" && scalperSubTab === "midpoint" && (
+            <select
+              aria-label="Midpoint trade history"
+              className="rounded-lg border border-border/40 bg-muted/30 px-2 py-1 text-xs"
+              value={midpointView}
+              onChange={(event) => {
+                setMidpointView(event.target.value === "saved" ? "saved" : "confirmation")
+                setSelectedTradeIndex(0)
+              }}
+            >
+              <option value="confirmation">Current rules · first trades</option>
+              <option value="saved">Saved trades</option>
+            </select>
+          )}
         </div>
 
         {/* Right Side: Sticky Year Selector + Calendar Date Navigator + View Tabs + Sync */}
@@ -934,6 +1092,61 @@ export function BacktestPage() {
           {/* TAB 1: STATS & PAYOFF CURVE (DEFAULT VIEW) */}
           {analyticsView === "stats" && (
             <div className="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-3 animate-in fade-in duration-150">
+              {/* Scalper Combined: Overall + Individual Strategy Breakdown (No Parallel Runner) */}
+              {mainStrategy === "the_scalper" && scalperSubTab === "overall" && Array.isArray((raw as any)?.strategy_breakdown) && (
+                <div className="p-3 rounded-xl border border-emerald-500/25 bg-gradient-to-br from-card via-card/95 to-emerald-950/10 shadow-xs shrink-0 flex flex-col gap-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                      <span className="text-xs font-bold uppercase tracking-wide text-foreground">
+                        Scalper Portfolio • No Parallel Runner
+                      </span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 font-mono">
+                        If 1 trade is active, others sit out
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono text-muted-foreground">
+                      Total ₹: <strong className={pnlClass(data?.trades?.reduce((a: number, t: any) => a + Number(t.pnl_rupees || 0), 0))}>
+                        ₹{fmtNum(Math.round(data?.trades?.reduce((a: number, t: any) => a + Number(t.pnl_rupees || 0), 0) || 0))}
+                      </strong>
+                      {year === "all" && (raw as any)?.summary?.skipped_overlap != null && (
+                        <span className="ml-2 text-amber-400">({(raw as any).summary.skipped_overlap} overlapped trades skipped)</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {((raw as any).strategy_breakdown as any[]).map((sb) => {
+                      const yrTrades = (data?.trades ?? []).filter((t: any) => t.strategy_label === sb.strategy)
+                      const cnt = yrTrades.length
+                      const wins = yrTrades.filter((t: any) => Number(t.pnl_rupees ?? t.pnl_points ?? 0) > 0).length
+                      const pts = Math.round(yrTrades.reduce((a: number, t: any) => a + Number(t.pnl_points || 0), 0) * 10) / 10
+                      const rs = Math.round(yrTrades.reduce((a: number, t: any) => a + Number(t.pnl_rupees || 0), 0))
+                      const wr = cnt ? Math.round((wins / cnt) * 1000) / 10 : 0
+                      return (
+                        <div key={sb.strategy} className="p-2.5 rounded-lg border border-border/50 bg-background/60 flex flex-col gap-1">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-foreground">{sb.strategy}</span>
+                            <span className="text-[10px] font-mono text-muted-foreground">
+                              {cnt} tr{year === "all" ? ` · ${sb.skipped_overlap} skipped` : ""}
+                            </span>
+                          </div>
+                          <div className="flex items-baseline justify-between font-mono">
+                            <span className={cn("text-sm font-extrabold", pnlClass(pts))}>{fmtPts(pts)} pts</span>
+                            <span className={cn("text-xs font-bold", pnlClass(rs))}>₹{fmtNum(rs)}</span>
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground">
+                            <span>WR: <strong className="text-foreground">{wr}%</strong></span>
+                            {year === "all" && (
+                              <span>Standalone: {sb.standalone_trades} tr ({fmtPts(sb.standalone_points)} pts)</span>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Dual Instrument Cards: NIFTY & SENSEX Overall PnL Points */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 shrink-0">
                 {/* NIFTY CARD */}
@@ -1288,6 +1501,62 @@ export function BacktestPage() {
                   </div>
                 </Card>
               </div>
+
+              {/* Drawdown Periods Table */}
+              <Card className="border border-border/60 shadow-xs bg-card/90 shrink-0">
+                <CardHeader className="p-2 sm:px-3 border-b border-border/40 bg-muted/15 flex flex-row items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="size-3.5 text-red-400" />
+                    <h3 className="text-xs font-bold text-foreground">Top Drawdown Periods &amp; Recovery</h3>
+                    <span className="text-[11px] text-muted-foreground font-mono">(Click a row to inspect trough day)</span>
+                  </div>
+                </CardHeader>
+                <div className="overflow-x-auto max-h-[210px]">
+                  {drawdownPeriods.length === 0 ? (
+                    <div className="text-xs font-mono text-muted-foreground text-center py-4">No drawdowns in selected range.</div>
+                  ) : (
+                    <table className="w-full text-xs font-mono">
+                      <thead className="bg-muted/30 text-muted-foreground border-b border-border/50 text-[11px]">
+                        <tr>
+                          <th className="text-left px-3 py-1.5">#</th>
+                          <th className="text-left px-3 py-1.5">Peak Date</th>
+                          <th className="text-left px-3 py-1.5">Trough Date</th>
+                          <th className="text-left px-3 py-1.5">Recovery Date</th>
+                          <th className="text-right px-3 py-1.5">Drawdown (₹)</th>
+                          <th className="text-right px-3 py-1.5">Drawdown (Pts)</th>
+                          <th className="text-right px-3 py-1.5">To Trough</th>
+                          <th className="text-right px-3 py-1.5">Total Duration</th>
+                          <th className="text-right px-3 py-1.5">Trades</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {drawdownPeriods.map((dd, idx) => (
+                          <tr
+                            key={`${dd.peakDate}-${dd.troughDate}-${idx}`}
+                            onClick={() => {
+                              setPicked(dd.troughDate)
+                              setAnalyticsView("terminal")
+                            }}
+                            className="border-b border-border/30 hover:bg-muted/30 cursor-pointer transition-colors"
+                          >
+                            <td className="px-3 py-1.5 text-muted-foreground">{idx + 1}</td>
+                            <td className="px-3 py-1.5">{dd.peakDate}</td>
+                            <td className="px-3 py-1.5 font-bold text-red-400">{dd.troughDate}</td>
+                            <td className={cn("px-3 py-1.5", dd.recoveryDate === "Ongoing" ? "text-amber-400 font-bold" : "text-emerald-400")}>
+                              {dd.recoveryDate}
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-bold text-red-400">-₹{Math.abs(dd.ddRs).toLocaleString("en-IN")}</td>
+                            <td className="px-3 py-1.5 text-right text-muted-foreground">{dd.ddPts} pt</td>
+                            <td className="px-3 py-1.5 text-right">{dd.toTroughDays}d</td>
+                            <td className="px-3 py-1.5 text-right font-semibold">{dd.totalDays}d</td>
+                            <td className="px-3 py-1.5 text-right text-muted-foreground">{dd.tradesCount}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </Card>
             </div>
           )}
 

@@ -253,7 +253,7 @@ export function DayDetail({
                   P&amp;L {pnlText}
                 </span>
               )}
-              {!simpleChart && !useFiveMinute && (!isStrategyFiltered || strategy === "midpoint") && s?.mid != null && (
+              {!simpleChart && !useFiveMinute && (!isStrategyFiltered || strategy === "midpoint" || strategy === "midpoint_confirmation") && s?.mid != null && (
                 <span className="text-[10px] font-mono text-amber-500 font-bold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/25">
                   MID {fmtNum(s.mid)}
                 </span>

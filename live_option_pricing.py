@@ -36,7 +36,7 @@ def _get_or_search_scrip(
     opt_type = opt_type.upper()
     cache_key = f"{symbol_name}_{strike}_{opt_type}_{expiry_date or 'nearest'}"
     scrip_info = _SCRIP_CACHE.get(cache_key)
-    if scrip_info:
+    if scrip_info and scrip_info["expiry"] >= datetime.now().date().isoformat():
         return scrip_info
 
     try:

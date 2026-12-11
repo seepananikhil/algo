@@ -222,6 +222,12 @@ export function PaperPage() {
   const capital = usePoll<CapitalReport>("/api/capital-report", 15000)
   const trendRunner = usePoll<PaperReport>("/api/paper-report?strategy=trend_runner", 15000)
   const sensexRunner = usePoll<PaperReport>("/api/paper-report?strategy=sensex_runner", 15000)
+  const midpoint = usePoll<{
+    date?: string
+    status: string
+    position?: { strategy: string; symbol: string; entry_price: number }
+    trade?: { strategy: string; symbol: string; entry_price: number; exit_price: number; exit_reason: string; net_rs: number }
+  }>("/api/midpoint-scalper-paper", 5000)
 
   const niftyTrades = useMemo(() => trendRunner.data?.trades || [], [trendRunner.data])
   const sensexTrades = useMemo(() => sensexRunner.data?.trades || [], [sensexRunner.data])
@@ -843,6 +849,15 @@ export function PaperPage() {
 
   return (
     <div className="w-full h-full min-h-0 flex-1 flex flex-col gap-2 p-2 overflow-hidden select-none">
+      <div className="shrink-0 rounded-lg border bg-card px-3 py-2 text-sm">
+        <div className="font-semibold">NIFTY 50% Midpoint · All first-entry setups</div>
+        <div className="text-xs text-muted-foreground">
+          Paper · {midpoint.error ? "status unavailable" : midpoint.data?.status ?? "loading"}
+          {midpoint.data?.date && ` · ${midpoint.data.date}`}
+          {midpoint.data?.position && ` · ${midpoint.data.position.strategy} · ${midpoint.data.position.symbol} bought at ₹${fmtNum(midpoint.data.position.entry_price)}`}
+          {midpoint.data?.trade && ` · ${midpoint.data.trade.strategy} · ${midpoint.data.trade.symbol} · ₹${fmtNum(midpoint.data.trade.entry_price)} → ₹${fmtNum(midpoint.data.trade.exit_price)} · ${midpoint.data.trade.exit_reason} · ${fmtRs(midpoint.data.trade.net_rs)} net`}
+        </div>
+      </div>
       {/* 1. TOP COMMAND BAR: STRATEGY ENGINE + FILTERS + VIEW SWITCHER */}
       <div className="relative z-40 flex items-center justify-between gap-2 p-1.5 px-2.5 rounded-xl border border-border/60 bg-card/90 shadow-2xs backdrop-blur-md shrink-0 flex-wrap sm:flex-nowrap">
         {/* Left Side: Strategy Engine Switcher (Apex Duo vs Swinger) */}

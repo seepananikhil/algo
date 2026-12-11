@@ -94,6 +94,11 @@ HARD_LEADER_SWAP_MIN_DAYS = 10
 HARD_LEG2_ENABLED = False
 HARD_INITIAL_SL_PCT = -10.0
 HARD_MIN_TURNOVER = 100000000
+HARD_SL_COOLDOWN_BARS = 90
+HARD_MIN_MARKET_CAP_CR = 2000.0
+HARD_MAX_MARKET_CAP_CR = None
+HARD_MIN_BO_GAIN_PCT = 8.0
+HARD_RUNNER_EMA50_ONLY = True
 
 DEFAULT_CONFIG = {
     "app_name": "Algo Astra Swinger Paper Pro",
@@ -596,8 +601,25 @@ def fetch_yahoo_candles(symbol: str, years: int = 4):
             continue
     return None
 
+_dhan_5y_pkl_cache = None
+
+def _get_dhan_5y_pkl_df(symbol: str):
+    global _dhan_5y_pkl_cache
+    if _dhan_5y_pkl_cache is None:
+        pkl_path = Path(__file__).resolve().parent / "scratch" / "dhan_universe_5y.pkl"
+        if pkl_path.exists():
+            try:
+                import pickle
+                with open(pkl_path, "rb") as _pf:
+                    _dhan_5y_pkl_cache = pickle.load(_pf)
+            except Exception:
+                _dhan_5y_pkl_cache = {}
+        else:
+            _dhan_5y_pkl_cache = {}
+    return _dhan_5y_pkl_cache.get(symbol.upper().replace(".NS", "").replace(".BO", "").replace("NSE:", "").strip())
+
 def get_market_data(symbol):
-    """Fetch daily market data using Kotak Neo first for live/EOD NSE accuracy, with Yahoo Finance fallback."""
+    """Fetch daily market data using DhanHQ (5y history) primary for older/historical data, with Kotak Neo EOD overlay/fallback."""
     try:
         df = None
         today_str = datetime.now(IST).strftime("%Y-%m-%d")
@@ -606,29 +628,44 @@ def get_market_data(symbol):
             cached_df = _candles_cache[symbol]
             if cached_df is not None and not cached_df.empty:
                 last_dt = str(cached_df.index[-1])[:10]
-                if last_dt < today_str:
+                if last_dt < today_str or len(cached_df) < 400:
                     is_stale = True
                 df = cached_df
+        if df is None or df.empty or len(df) < 400 or is_stale:
+            fresh_df = fetch_dhan_candles(symbol, years=5)
+            if fresh_df is None or fresh_df.empty:
+                fresh_df = _get_dhan_5y_pkl_df(symbol)
+            if fresh_df is not None and not fresh_df.empty:
+                df = fresh_df
+                is_stale = str(df.index[-1])[:10] < today_str
+                if _candles_cache is not None:
+                    _candles_cache[symbol] = df
         if df is None or df.empty or len(df) < 50 or is_stale:
             try:
                 from kotak_orders import get_kotak_candles
-                k_df = get_kotak_candles(symbol, days=330)
+                k_df = get_kotak_candles(symbol, days=30 if (df is not None and not df.empty) else 330)
                 if k_df is not None and not k_df.empty:
-                    df = k_df
+                    if df is not None and not df.empty:
+                        # Append/update only newer EOD bars onto the 5y DhanHQ history
+                        k_df = k_df.copy()
+                        k_df.index = pd.to_datetime(k_df.index).tz_localize(None)
+                        base_df = df.copy()
+                        base_df.index = pd.to_datetime(base_df.index).tz_localize(None)
+                        df = pd.concat([base_df, k_df])
+                        df = df[~df.index.duplicated(keep="last")].sort_index()
+                    else:
+                        df = k_df
                     is_stale = False
                     if _candles_cache is not None:
                         _candles_cache[symbol] = df
             except Exception:
                 pass
-        if df is None or df.empty or len(df) < 50 or is_stale:
-            fresh_df = fetch_dhan_candles(symbol, years=2)
-            if fresh_df is None or fresh_df.empty:
-                fresh_df = fetch_yahoo_candles(symbol, years=2)
+        if df is None or df.empty or len(df) < 50:
+            fresh_df = fetch_yahoo_candles(symbol, years=5)
             if fresh_df is not None and not fresh_df.empty:
-                if df is None or df.empty or str(fresh_df.index[-1])[:10] >= str(df.index[-1])[:10]:
-                    df = fresh_df
-                    if _candles_cache is not None:
-                        _candles_cache[symbol] = df
+                df = fresh_df
+                if _candles_cache is not None:
+                    _candles_cache[symbol] = df
         if df is None or df.empty:
             return None
         df = df.copy()
@@ -810,7 +847,7 @@ def get_stock_candles(symbol: str, from_date: str = None, to_date: str = None):
     # Only sync recent delta once per day per symbol to keep chart opening ultra-fast (<10ms)
     needs_recent_sync = False
     if symbol not in _synced_today_symbols:
-        if df is None or df.empty:
+        if df is None or df.empty or len(df) < 400:
             needs_recent_sync = True
         else:
             last_dt = df.index[-1].strftime("%Y-%m-%d") if isinstance(df.index, pd.DatetimeIndex) else str(df.index[-1])[:10]
@@ -821,21 +858,38 @@ def get_stock_candles(symbol: str, from_date: str = None, to_date: str = None):
         _synced_today_symbols.add(symbol)
         recent_df = None
 
-        # 1. Primary: Load progressive multi-year historical candles (up to 4 years) from Yahoo Finance (Zero hit to Kotak Neo orders)
-        if df is None or df.empty or len(df) < 200:
-            recent_df = fetch_dhan_candles(symbol, years=4)
+        # 1. Primary: Load full 5-year historical candles from DhanHQ (API -> local dhan_universe_5y.pkl)
+        if df is None or df.empty or len(df) < 400:
+            recent_df = fetch_dhan_candles(symbol, years=5)
             if recent_df is None or recent_df.empty:
-                recent_df = fetch_yahoo_candles(symbol, years=4)
+                recent_df = _get_dhan_5y_pkl_df(symbol)
+            if recent_df is not None and not recent_df.empty:
+                recent_df = recent_df.copy()
+                if not isinstance(recent_df.index, pd.DatetimeIndex):
+                    recent_df.index = pd.to_datetime(recent_df.index)
+                recent_df.index = recent_df.index.tz_localize(None)
+                if df is not None and not df.empty:
+                    df = df.copy()
+                    if not isinstance(df.index, pd.DatetimeIndex):
+                        df.index = pd.to_datetime(df.index)
+                    df.index = df.index.tz_localize(None)
+                    df = pd.concat([recent_df, df])
+                    df = df[~df.index.duplicated(keep="last")].sort_index()
+                else:
+                    df = recent_df
+                recent_df = None
 
-        # 2. Secondary fallback: Kotak Neo Historical API (only for short recent delta if Yahoo unavailable)
-        if recent_df is None or recent_df.empty:
-            try:
-                from kotak_orders import get_kotak_candles
-                recent_df = get_kotak_candles(symbol, days=90 if (df is not None and not df.empty) else 180)
-                if recent_df is not None and not recent_df.empty:
-                    print(f"[Swinger] Refreshed {len(recent_df)} live candles for {symbol} via Kotak Neo API")
-            except Exception as e:
-                print(f"[Swinger] Kotak candle fetch error for {symbol}: {e}")
+        # 2. Secondary delta/fallback: Kotak Neo Historical API (or Yahoo if both Dhan & Kotak unavailable)
+        try:
+            from kotak_orders import get_kotak_candles
+            recent_df = get_kotak_candles(symbol, days=30 if (df is not None and not df.empty) else 180)
+            if recent_df is not None and not recent_df.empty:
+                print(f"[Swinger] Refreshed {len(recent_df)} live candles for {symbol} via Kotak Neo API")
+        except Exception as e:
+            print(f"[Swinger] Kotak candle fetch error for {symbol}: {e}")
+
+        if (recent_df is None or recent_df.empty) and (df is None or df.empty):
+            recent_df = fetch_yahoo_candles(symbol, years=5)
 
         if recent_df is not None and not recent_df.empty:
             if isinstance(recent_df.columns, pd.MultiIndex):
@@ -1872,9 +1926,29 @@ def update_positions_and_scan():
             pos["runner_trail_sl"] = max(trail_calc, vault_floor)
             pos["sl_price"] = pos["runner_trail_sl"]
                 
-            # A) Primary Institutional Exit: 50 EMA Volume Breakdown
-            # Triggers if: In Runner/Profit (>=20%), Red day, Closes below 50 EMA, Volume >= 1.2x SMA60
-            if (vol_loss_exit_enabled and 
+            # A) Primary Institutional Exit: Runner < 50 EMA (when HARD_RUNNER_EMA50_ONLY) or 50 EMA Volume Breakdown
+            if HARD_RUNNER_EMA50_ONLY:
+                if days_held >= 10 and ema50 and (cmp_price < ema50):
+                    exit_price = cmp_price
+                    runner_pnl = round((exit_price - avg_price) * pos["current_qty"], 2)
+                    total_trade_pnl = round(pos.get("booked_pnl", 0.0) + runner_pnl, 2)
+                    print(f"[Swinger Paper] RUNNER < 50 EMA EXIT for {sym} @ Rs.{exit_price} (50 EMA: Rs.{ema50:.2f}). PnL: Rs.{total_trade_pnl}")
+                    closed_this_cycle.append({
+                        "symbol": sym,
+                        "name": pos.get("name", sym),
+                        "entry_date": pos["entry_date"],
+                        "exit_date": datetime.now(IST).strftime("%Y-%m-%d"),
+                        "entry_price": entry_price,
+                        "avg_price": avg_price,
+                        "exit_price": exit_price,
+                        "qty": initial_qty,
+                        "reason": "Runner Close < 50 EMA",
+                        "days_held": days_held,
+                        "pnl": total_trade_pnl,
+                        "pnl_pct": round(((exit_price / avg_price) - 1) * 100, 2)
+                    })
+                    continue
+            elif (vol_loss_exit_enabled and 
                 pos.get("unrealized_pct", 0) >= vol_loss_min_gain_pct and 
                 cmp_price < day_open and ema50 and (cmp_price < ema50) and 
                 vol_sma > 0 and (day_vol >= vol_sma * vol_loss_vol_mult)):
@@ -1903,7 +1977,7 @@ def update_positions_and_scan():
             # B) Secondary Exit: Backup Close Trailing Stop / Profit Vault Floor
             # Evaluated on daily close to prevent intraday wick shakeouts
             runner_sl = float(pos["runner_trail_sl"])
-            if cmp_price < runner_sl:
+            if not HARD_RUNNER_EMA50_ONLY and cmp_price < runner_sl:
                 exit_price = cmp_price
                 runner_pnl = round((exit_price - avg_price) * pos["current_qty"], 2)
                 total_trade_pnl = round(pos.get("booked_pnl", 0.0) + runner_pnl, 2)
@@ -2017,6 +2091,28 @@ def update_positions_and_scan():
     min_wick_ratio = HARD_MIN_WICK_RATIO
     prior_leg1_symbols = {t.get("symbol") for t in trade_db.get("trades", []) if t.get("symbol")}
 
+    # Build SL cool-off lookup: skip re-entry for HARD_SL_COOLDOWN_BARS (~260 calendar days) after any SL exit
+    _today_dt = datetime.now(IST).date()
+    _sl_cooldown_cal_days = int(round(HARD_SL_COOLDOWN_BARS * 7.0 / 5.0))
+    _last_sl_date_by_sym = {}
+    for _t in (trade_db.get("trades", []) + closed_this_cycle):
+        _tsym = _t.get("symbol")
+        _treason = str(_t.get("reason", ""))
+        if _tsym and float(_t.get("pnl", 0) or 0) < 0 and ("SL" in _treason or "Stop" in _treason):
+            _edt = str(_t.get("exit_date", ""))[:10]
+            if _edt and (_tsym not in _last_sl_date_by_sym or _edt > _last_sl_date_by_sym[_tsym]):
+                _last_sl_date_by_sym[_tsym] = _edt
+
+    def _in_sl_cooldown(target_sym):
+        _edt = _last_sl_date_by_sym.get(target_sym)
+        if not _edt:
+            return False
+        try:
+            _days_since = (_today_dt - datetime.strptime(_edt, "%Y-%m-%d").date()).days
+            return _days_since < _sl_cooldown_cal_days
+        except Exception:
+            return False
+
     def _leg_params(target_sym, default_sleg):
         if target_sym in prior_leg1_symbols:
             return (
@@ -2037,6 +2133,9 @@ def update_positions_and_scan():
         for item in cur_wl:
             w_sym = item.get("symbol")
             if not w_sym or w_sym in held_symbols:
+                continue
+            if _in_sl_cooldown(w_sym):
+                print(f"[Swinger Paper] SL Cool-Off ({HARD_SL_COOLDOWN_BARS}b): Dropping {w_sym} from radar.")
                 continue
 
             w_df = get_market_data(w_sym)
@@ -2134,6 +2233,9 @@ def update_positions_and_scan():
             sym = cand.get("nsecode") or cand.get("symbol")
             if not sym or sym in held_symbols:
                 continue
+            if _in_sl_cooldown(sym):
+                print(f"[Swinger Paper] SL Cool-Off ({HARD_SL_COOLDOWN_BARS}b): Skipping {sym} until cool-off expires.")
+                continue
                 
             df = get_market_data(sym)
             if df is None or len(df) < 5:
@@ -2157,6 +2259,16 @@ def update_positions_and_scan():
             trig_df = df.loc[:cand["date"]] if (cand.get("strategy_leg") == "LEG1_CATCHUP" and cand.get("date")) else df
             if trig_df is None or len(trig_df) < 5:
                 trig_df = df
+            _mcap_cr = get_stock_market_cap_cr(sym)
+            if _mcap_cr is not None and (_mcap_cr < HARD_MIN_MARKET_CAP_CR or (HARD_MAX_MARKET_CAP_CR is not None and _mcap_cr > HARD_MAX_MARKET_CAP_CR)):
+                print(f"[Swinger Paper] REJECTED (MCap < {HARD_MIN_MARKET_CAP_CR:.0f} Cr): {sym} MCap={_mcap_cr:.0f} Cr")
+                continue
+            _trig_c = float(trig_df["Close"].iloc[-1])
+            _trig_pc = float(trig_df["Close"].iloc[-2]) if len(trig_df) >= 2 else _trig_c
+            _trig_bo_pct = ((_trig_c / _trig_pc) - 1.0) * 100.0 if _trig_pc > 0 else 0.0
+            if _trig_bo_pct < HARD_MIN_BO_GAIN_PCT:
+                print(f"[Swinger Paper] REJECTED (BO < {HARD_MIN_BO_GAIN_PCT:.0f}%): {sym} BO={_trig_bo_pct:.2f}%")
+                continue
             stars, star_details = calculate_setup_star_rating(trig_df, sym)
             cand["stars"] = stars
             cand["star_details"] = star_details

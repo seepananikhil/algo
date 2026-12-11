@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import csv
-from datetime import time as datetime_time
+from datetime import datetime, time as datetime_time, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -22,6 +22,72 @@ SPOT_TARGET_POINTS = 50
 PREMIUM_TARGET_RETURN_PCT = 30
 MAX_HOLD_MINUTES = 30
 QUOTE_INTERVAL_SECONDS = 2
+
+
+def wide_midpoint_cost(date: str, buy_value: float, sell_value: float) -> float:
+    """Estimate a paid Kotak Trade Free option round trip on premium turnover."""
+    if date >= "2026-04-01":
+        stt = 0.0015
+    elif date >= "2024-10-01":
+        stt = 0.001
+    elif date >= "2023-04-01":
+        stt = 0.000625
+    else:
+        stt = 0.0005
+    if date >= "2024-10-01":
+        exchange_rate = 0.0003553
+    elif date >= "2024-04-01":
+        exchange_rate = 0.0005
+    else:
+        exchange_rate = 0.000505 if date >= "2023-04-01" else 0.00053
+    brokerage = 20.0
+    taxable_fees = brokerage + (exchange_rate + 0.000001) * (buy_value + sell_value)
+    return round(taxable_fees * 1.18 + stt * sell_value + 0.00003 * buy_value, 2)
+
+
+def advance_midpoint_paper(now, bars, state, quote):
+    """Simulate the first midpoint entry, keeping the entry contract for the exit."""
+    from strategies.midpoint_scalper import midpoint_entry_signal, midpoint_trade_exit
+
+    if state.get("status") in {"closed", "signal missed"}:
+        return state
+    session = now.date().isoformat()
+    position = state.get("position")
+    signal = state.get("signal") if position else midpoint_entry_signal(bars)
+    if signal is None:
+        return {"status": "monitoring" if now.strftime("%H:%M") <= "10:01" else "entry window closed"}
+    if position is not None:
+        outcome = midpoint_trade_exit(bars, signal)
+        if outcome is None:
+            return state
+        _, spot, reason = outcome
+        observed = quote("NIFTY", position["strike"], position["contract_type"], position["expiry"])
+        if not observed or observed.get("symbol") != position["symbol"] or observed.get("expiry") != position["expiry"]:
+            return {**state, "status": "exit awaiting quote"}
+        price = float(observed["ltp"])
+        if price <= 0:
+            return {**state, "status": "exit awaiting quote"}
+        qty = position["qty"]
+        fees = wide_midpoint_cost(session, position["entry_price"] * qty, price * qty)
+        return {"status": "closed", "trade": {**position, "exit_time": now.strftime("%H:%M:%S"),
+                "exit_price": price, "spot_exit": round(spot, 2), "exit_reason": reason,
+                "cost_rs": fees, "net_rs": round((price - position["entry_price"]) * qty - fees, 2)}}
+
+    signal_close = datetime.strptime(f"{session} {signal['hm']}", "%Y-%m-%d %H:%M").replace(tzinfo=now.tzinfo)
+    signal_close += timedelta(minutes=1)
+    if now >= signal_close + timedelta(minutes=1) or midpoint_trade_exit(bars, signal):
+        return {"status": "signal missed", "signal_bar": signal["hm"]}
+    call = signal["sign"] == 1
+    contract_type = "CE" if call else "PE"
+    strike = int(round(signal["entry"] / STRIKE_STEP) * STRIKE_STEP) + (STRIKE_OFFSET if call else -STRIKE_OFFSET)
+    observed = quote("NIFTY", strike, contract_type)
+    if not observed or float(observed["ltp"]) <= 0:
+        return {"status": "entry awaiting quote", "signal_bar": signal["hm"]}
+    return {"status": "open", "signal": signal,
+            "position": {"strategy": signal["kind"], "date": session, "signal_bar": signal["hm"],
+                         "entry_time": now.strftime("%H:%M:%S"), "symbol": observed["symbol"],
+                         "expiry": observed["expiry"], "strike": strike, "contract_type": contract_type,
+                         "qty": 65, "spot_entry": signal["entry"], "entry_price": float(observed["ltp"])}}
 
 
 def read_option_paper_trades(path: Path) -> list[dict]:

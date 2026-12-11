@@ -916,27 +916,27 @@ export function CandleChart({
 
     const bands: Band[] = []
 
+    // Midpoint levels (always shown for Midpoint strategy regardless of Levels toggle)
+    if (strategy === "midpoint" || strategy === "midpoint_confirmation") {
+      add(setup?.range_high, "rgba(56, 189, 248, 0.65)", LineStyle.Dashed, false, "HIGH", 1)
+      add(setup?.range_low, "rgba(56, 189, 248, 0.65)", LineStyle.Dashed, false, "LOW", 1)
+      add(setup?.mid, "#fbbf24", LineStyle.Solid, true, "MID", 2)
+
+      if (setup?.mid != null && setup.buffer) {
+        bands.push({
+          top: setup.mid + setup.buffer,
+          bottom: setup.mid - setup.buffer,
+          fill: "rgba(251, 191, 36, 0.08)",
+          edge: "rgba(251, 191, 36, 0.3)",
+          autoscale: false,
+        })
+      }
+    }
+
     if (showLevelsState) {
       // Subtle reference lines for live session current price
       if (currentPrice != null && (!date || date === new Date().toISOString().slice(0, 10))) {
         add(currentPrice, "rgba(249, 115, 22, 0.7)", LineStyle.Dotted, false, "", 1)
-      }
-
-      // Midpoint levels (ONLY for Midpoint strategy)
-      if (strategy === "midpoint") {
-        add(setup?.range_high, "rgba(56, 189, 248, 0.65)", LineStyle.Dashed, false, "HIGH", 1)
-        add(setup?.range_low, "rgba(56, 189, 248, 0.65)", LineStyle.Dashed, false, "LOW", 1)
-        add(setup?.mid, "#fbbf24", LineStyle.Solid, true, "MID", 2)
-
-        if (setup?.mid != null && setup.buffer) {
-          bands.push({
-            top: setup.mid + setup.buffer,
-            bottom: setup.mid - setup.buffer,
-            fill: "rgba(251, 191, 36, 0.08)",
-            edge: "rgba(251, 191, 36, 0.3)",
-            autoscale: false,
-          })
-        }
       }
 
       // Key levels (ONLY when explicitly enabled AND on Key Levels strategy or explicit zone)

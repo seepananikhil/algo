@@ -2,6 +2,28 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Start App (Local Dashboard)",
+      "type": "process",
+      "command": "${env:LOCALAPPDATA}\\Programs\\Python\\Python312\\python.exe",
+      "args": [
+        "-u",
+        "app_server.py",
+        "--dashboard-only"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "HOST": "127.0.0.1",
+          "PORT": "8090"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    },
+    {
       "label": "🚀 Start All Paper Trading & Live Feed",
       "type": "shell",
       "command": "cmd.exe",

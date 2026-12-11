@@ -134,8 +134,101 @@ _sync_state = {
     "last_sync_date": None,
 }
 _sync_lock = threading.Lock()
+MIDPOINT_CONFIRMATION_CSV = ROOT / "performance" / "midpoint_confirmation_backtest.csv"
 
-def trigger_backtest_sync(reason: str = "manual") -> dict:
+
+def midpoint_closed_bars(day: str, cutoff: datetime, *, fetch: bool = True) -> pd.DataFrame:
+    """Read the contiguous, closed minute bars from the regular NIFTY open."""
+    expected = pd.date_range(f"{day} 09:15", cutoff.replace(tzinfo=None), freq="min", inclusive="left")
+    fields = ["open", "high", "low", "close"]
+    local = candles(day)
+    bars = (local.drop_duplicates("timestamp", keep="last").set_index("timestamp")[fields].reindex(expected)
+            if not local.empty else pd.DataFrame(index=expected, columns=fields))
+    if fetch and bars.isna().any(axis=None):
+        import requests
+        from scripts.dhan_auth import get_valid_dhan_token
+
+        response = requests.post(
+            "https://api.dhan.co/v2/charts/intraday",
+            headers={"access-token": get_valid_dhan_token(min_remaining_sec=60)},
+            json={"securityId": "13", "exchangeSegment": "IDX_I", "instrument": "INDEX",
+                  "interval": "1", "oi": False, "fromDate": f"{day} 09:15:00",
+                  "toDate": cutoff.strftime("%Y-%m-%d %H:%M:%S")},
+            timeout=10,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        frame = pd.DataFrame({key: payload.get(key, []) for key in ("timestamp", *fields)})
+        frame["timestamp"] = pd.to_datetime(frame["timestamp"], unit="s", utc=True).dt.tz_convert(IST).dt.tz_localize(None)
+        fetched = frame.drop_duplicates("timestamp", keep="last").set_index("timestamp").reindex(expected)
+        bars = fetched.combine_first(bars)
+    ready = bars.loc[bars.notna().all(axis=1).cummin()].copy()
+    ready["hm"] = ready.index.strftime("%H:%M")
+    return ready
+
+
+def refresh_midpoint_confirmation() -> str:
+    """Regenerate the first-entry paper backtest in its own ledger."""
+    from tempfile import NamedTemporaryFile
+    from strategies.midpoint_scalper import midpoint_entry_signal, midpoint_trade_exit
+
+    directory = ROOT / "captured_data" / "dhan_nifty50" / "1min"
+    sources = sorted(directory.glob("NIFTY_1min_*.csv"))
+    history = pd.concat([pd.read_csv(path, usecols=["Timestamp", "Open", "High", "Low", "Close"])
+                         for path in sources], ignore_index=True)
+    history.columns = history.columns.str.lower()
+    history = history.drop_duplicates("timestamp").sort_values("timestamp")
+    history["date"], history["hm"] = history.timestamp.str[:10], history.timestamp.str[11:16]
+    now = datetime.now(IST).replace(second=0, microsecond=0)
+    day = now.date().isoformat()
+    archive = history[history.date.ge("2021-12-01") & history.date.lt(day) & history.hm.between("09:15", "15:29")]
+    sessions = {date: frame for date, frame in archive.groupby("date") if len(frame) >= 40}
+    last_archive_day = max(sessions)
+    for session in pd.date_range(last_archive_day, day, freq="B")[1:]:
+        date = session.date().isoformat()
+        cutoff = min(now, session.replace(hour=11, minute=1).tz_localize(IST))
+        if cutoff.strftime("%H:%M") <= "09:15":
+            continue
+        frame = midpoint_closed_bars(date, cutoff, fetch=date == day)
+        if len(frame) >= 3:
+            sessions[date] = frame
+
+    rows = []
+    for date, frame in sessions.items():
+        bars = frame[["hm", "open", "high", "low", "close"]].to_dict("records")
+        entry = midpoint_entry_signal(bars)
+        outcome = midpoint_trade_exit(bars, entry) if entry else None
+        if not outcome:
+            continue
+        index, price, reason = outcome
+        sign = entry["sign"]
+        price_gap = sign * min(sign * price, sign * bars[index]["open"]) if reason.endswith("STOP") else price
+        rows.append({
+            "date": date, "side": "LONG" if sign == 1 else "SHORT", "entry_time": entry["hm"],
+            "entry_price": round(entry["entry"], 2), "sl": round(entry["entry"] - sign * 30, 2),
+            "target": round(entry["entry"] + sign * 80, 2), "exit_time": bars[index]["hm"],
+            "exit_price": round(price, 2), "reason": f"{entry['kind']}:{reason}",
+            "pnl_points": round(sign * (price - entry["entry"]), 2),
+            "gap_points": round(sign * (price_gap - entry["entry"]), 2),
+            "mid": entry["midpoint"], "range_high": entry["range_high"], "range_low": entry["range_low"],
+            "range_fixed_at": entry["range_fixed_at"],
+        })
+    if not rows:
+        raise ValueError("No completed 50% Midpoint confirmation trades found")
+    with NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=MIDPOINT_CONFIRMATION_CSV.parent, delete=False) as file:
+        temporary = Path(file.name)
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    try:
+        temporary.replace(MIDPOINT_CONFIRMATION_CSV)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return f"Updated {len(rows)} first trades across {len(sessions)} NIFTY sessions."
+
+def trigger_backtest_sync(reason: str = "manual", strategy: str = "") -> dict:
+    if strategy == "midpoint":
+        return {"ok": False, "running": False, "message": "50% Midpoint backfill has been removed."}
     with _sync_lock:
         if _sync_state["status"] == "running":
             return {"ok": True, "running": True, "message": "Backtest sync already in progress..."}
@@ -145,6 +238,13 @@ def trigger_backtest_sync(reason: str = "manual") -> dict:
 
     def _worker():
         try:
+            if strategy == "midpoint_confirmation":
+                message = refresh_midpoint_confirmation()
+                with _sync_lock:
+                    finished = datetime.now(IST)
+                    _sync_state.update(status="completed", message=message, completed_at=finished.isoformat(),
+                                       last_sync_date=finished.date().isoformat())
+                return
             import subprocess, sys, shutil
             print(f"[{datetime.now(IST)}] Starting backtest sync ({reason})...")
             # Run 1m VIX + 1m BO real-option backtest generator (preserves opt_entry/opt_exit & prevents EOD-VIX overwrite)
@@ -1638,6 +1738,26 @@ def candles(date: str, symbol: str = "NIFTY") -> pd.DataFrame:
         except Exception:
             pass
 
+    # 4. DhanHQ 1-min yearly archive (full 375 bars/day including latest Dec 2026 days)
+    dhan_dir = ROOT / "captured_data" / ("dhan_sensex" if is_sx else "dhan_nifty50") / "1min"
+    dhan_file = dhan_dir / f"{'SENSEX' if is_sx else 'NIFTY'}_1min_{year}.csv"
+    if dhan_file.exists():
+        try:
+            ddf = pd.read_csv(dhan_file, usecols=["Timestamp", "Open", "High", "Low", "Close"])
+            ddf["timestamp"] = pd.to_datetime(ddf["Timestamp"], errors="coerce")
+            ddf = ddf.dropna(subset=["timestamp"])
+            ddf = ddf[ddf["timestamp"].dt.strftime("%Y-%m-%d") == date].copy()
+            if not ddf.empty:
+                hm_d = ddf["timestamp"].dt.strftime("%H:%M")
+                ddf = ddf[(hm_d >= "09:15") & (hm_d <= "15:29")].copy()
+                ddf.rename(columns={"Open": "open", "High": "high", "Low": "low", "Close": "close"}, inplace=True)
+                ddf["volume"] = 1.0
+                ddf = ddf[["timestamp", "open", "high", "low", "close", "volume"]].sort_values("timestamp").drop_duplicates("timestamp").reset_index(drop=True)
+                if not ddf.empty:
+                    candidates.append((len(ddf), ddf))
+        except Exception:
+            pass
+
     # If any 1-minute candidates found, return the one with the MOST bars (prevents partial 91-bar files from masking full 375-bar days)
     if candidates:
         candidates.sort(key=lambda x: x[0], reverse=True)
@@ -2490,67 +2610,82 @@ def submit_scalp_order(body: dict) -> dict:
     except (ValueError, TypeError):
         tgt_pts = 0.0
 
-    st = status()
     if "SENSEX" in symbol:
         lot_size = 20
         spot_step = 100
-        spot = float((st.get("sensex_last_tick") or {}).get("ltp") or 75000.0)
+        default_spot = 75000.0
     else:
         lot_size = 65
         spot_step = 50
-        spot = float((st.get("last_tick") or {}).get("ltp") or 23250.0)
+        default_spot = 23250.0
 
-    req_strike = body.get("strike")
-    atm_strike = int(req_strike) if req_strike else int(round(spot / spot_step) * spot_step)
+    # Resolve symbol once without heavy full status() unless needed
+    if not body.get("symbol"):
+        req_strike = body.get("strike")
+        req_expiry = body.get("expiry")
+        if not req_strike:
+            spot = float(body.get("spot") or 0.0)
+            if spot <= 0:
+                st = status()
+                tick_key = "sensex_last_tick" if "SENSEX" in symbol else "last_tick"
+                spot = float((st.get(tick_key) or {}).get("ltp") or default_spot)
+            atm_strike = int(round(spot / spot_step) * spot_step)
+        else:
+            atm_strike = int(req_strike)
 
-    # Resolve nearest expiry if not explicitly passed
-    req_expiry = body.get("expiry")
-    if not req_expiry:
-        try:
-            options = current_sensex_options() if "SENSEX" in symbol else current_nifty_options()
-            current_date = datetime.now(IST).date()
-            upcoming = sorted([d for d in options["expiry"].unique() if d >= current_date])
-            if upcoming:
-                req_expiry = upcoming[0].isoformat()
-        except Exception as exc:
-            print(f"Error resolving nearest expiry: {exc}")
+        if not req_expiry:
+            try:
+                options = current_sensex_options() if "SENSEX" in symbol else current_nifty_options()
+                current_date = datetime.now(IST).date()
+                upcoming = sorted([d for d in options["expiry"].unique() if d >= current_date])
+                if upcoming:
+                    req_expiry = upcoming[0].isoformat()
+            except Exception as exc:
+                print(f"Error resolving nearest expiry: {exc}")
 
-    # Action BUY -> ALWAYS strictly LIVE order on broker (Kotak Neo - Zero Brokerage)
-    body["confirm"] = "CONFIRM"
-    body["order_type"] = "MARKET"
-    body["lots"] = lots
-    body["index_symbol"] = symbol
-    body["strike"] = atm_strike
-    body["expiry"] = req_expiry
-    if sl_pts > 0:
-        body["sl_pts"] = sl_pts
-    if tgt_pts > 0:
-        body["target_pts"] = tgt_pts
+        contract = _manual_contract(req_expiry or "", atm_strike, option_type, index_symbol="SENSEX" if "SENSEX" in symbol else "NIFTY")
+        body["symbol"] = contract["symbol"]
+        body["lot_size"] = contract["lot_size"]
+        lot_size = contract["lot_size"]
 
-    res = submit_manual_order(body)
+    # Action BUY -> Intraday MARKET order on broker; defer SL/TP setup off the hot path
+    order_body = dict(body)
+    order_body["confirm"] = "CONFIRM"
+    order_body["order_type"] = "MARKET"
+    order_body["product"] = str(body.get("product") or "MIS")
+    order_body["lots"] = lots
+    order_body["index_symbol"] = symbol
+    order_body.pop("sl_pts", None)
+    order_body.pop("target_pts", None)
+    order_body.pop("tp_pts", None)
+
+    res = submit_manual_order(order_body)
     if not isinstance(res, dict) or not res.get("ok"):
         raise ManualTradeError(f"Broker live order failed: {res}")
 
-    try:
-        from broker import invalidate_positions_cache
-        invalidate_positions_cache()
-    except Exception:
-        pass
-
     raw_sym = str(res.get("symbol", "")).strip()
     fill_px = float(res.get("fill_price") or 0.0)
-    if sl_pts > 0 or tgt_pts > 0:
-        try:
-            update_tp_tl({
-                "symbol": raw_sym,
-                "tp_pts": tgt_pts,
-                "tl_pts": sl_pts,
-                "entry_price": fill_px,
-                "qty": res.get("qty", lots * lot_size),
-            })
-        except Exception as exc:
-            print(f"Warning: could not set initial Kotak SL/TP: {exc}")
+    qty_filled = res.get("qty", lots * lot_size)
 
+    def _post_fill_setup():
+        try:
+            from broker import invalidate_positions_cache
+            invalidate_positions_cache()
+        except Exception:
+            pass
+        if sl_pts > 0 or tgt_pts > 0:
+            try:
+                update_tp_tl({
+                    "symbol": raw_sym,
+                    "tp_pts": tgt_pts,
+                    "tl_pts": sl_pts,
+                    "entry_price": fill_px,
+                    "qty": qty_filled,
+                })
+            except Exception as exc:
+                print(f"Warning: could not set initial Kotak SL/TP: {exc}")
+
+    threading.Thread(target=_post_fill_setup, daemon=True).start()
     return res
 
 def submit_manual_order(body: dict) -> dict:
@@ -3132,6 +3267,63 @@ def setup_info(df: pd.DataFrame) -> dict:
             "stop": w["stop"],
         }
     return out
+
+
+def dyn_swing_midpoint_setup(df: pd.DataFrame, max_arm_bar: int = 3, min_c1_body: float = 30.0) -> dict | None:
+    """Compute exact 50% Midpoint levels matching DynSwing k<=3 + C1_body>=30."""
+    if df.empty or len(df) < 5:
+        return None
+    c1 = df.iloc[0]
+    c1_hi, c1_lo, c1_cl, c1_op = float(c1["high"]), float(c1["low"]), float(c1["close"]), float(c1["open"])
+
+    arm_k = None
+    imp_side = None
+    for k in range(1, min(max_arm_bar + 1, len(df))):
+        ck = df.iloc[k]
+        kh, kl, kc, ko = float(ck["high"]), float(ck["low"]), float(ck["close"]), float(ck["open"])
+        if kh > c1_hi and kc > ko and kc >= c1_cl:
+            arm_k, imp_side = k, "LONG"
+            break
+        if kl < c1_lo and kc < ko and kc <= c1_cl:
+            arm_k, imp_side = k, "SHORT"
+            break
+        if k == 1:
+            if c1_cl > c1_op and kc >= c1_cl:
+                arm_k, imp_side = 1, "LONG"
+                break
+            if c1_cl < c1_op and kc <= c1_cl:
+                arm_k, imp_side = 1, "SHORT"
+                break
+
+    if arm_k is None:
+        if abs(c1_cl - c1_op) >= min_c1_body:
+            imp_side = "LONG" if c1_cl > c1_op else "SHORT"
+            end_k = 0
+        else:
+            # Fallback: still draw C1-C2 50% midpoint for visual reference
+            end_k = 1
+    else:
+        end_k = arm_k
+        while end_k + 1 <= min(max_arm_bar + 1, len(df) - 1):
+            nxt = df.iloc[end_k + 1]
+            nc, no = float(nxt["close"]), float(nxt["open"])
+            prev_c = float(df.iloc[end_k]["close"])
+            if imp_side == "LONG" and nc > no and nc > prev_c:
+                end_k += 1
+            elif imp_side == "SHORT" and nc < no and nc < prev_c:
+                end_k += 1
+            else:
+                break
+
+    imp_hi = float(df.iloc[:end_k + 1]["high"].max())
+    imp_lo = float(df.iloc[:end_k + 1]["low"].min())
+    return {
+        "range_high": round(imp_hi, 2),
+        "range_low": round(imp_lo, 2),
+        "mid": round((imp_hi + imp_lo) / 2.0, 2),
+        "buffer": 3.0,
+        "range_fixed_at": df.iloc[end_k]["timestamp"].strftime("%H:%M"),
+    }
 
 
 _last_status_cache = {}
@@ -4438,8 +4630,9 @@ def the_scalper_backtest_report(symbol: str = "sensex") -> dict:
         }
 
     # Single index path
-    is_sx = "sensex" in sym
-    csv_path = sx_csv if is_sx else nf_csv
+    is_15m_ema = "15m_ema" in sym
+    is_sx = "sensex" in sym and not is_15m_ema
+    csv_path = (ROOT / "performance" / "the_scalper_15m_ema_trades.csv") if is_15m_ema else (sx_csv if is_sx else nf_csv)
     if not csv_path.exists():
         return {"summary": {}, "trades": [], "monthly": [], "daily": [], "exit_reasons": []}
 
@@ -4466,7 +4659,7 @@ def the_scalper_backtest_report(symbol: str = "sensex") -> dict:
             sl_spot = round(float(r.get("sl") or (entry_spot - sl_pts if side == "CALL" else entry_spot + sl_pts)), 2)
             tgt_spot = round(float(r.get("target") or (entry_spot + tgt_pts if side == "CALL" else entry_spot - tgt_pts)), 2)
             exit_spot = round(float(r.get("exit_price") or (entry_spot + (pnl_pts if side == "CALL" else -pnl_pts))), 2)
-            opt_rs = round(pnl_pts * lot_size, 2)
+            opt_rs = round(float(r.get("pnl_inr") or (pnl_pts * lot_size)), 2)
             entry_t = str(r.get("entry_time") or r.get("time", ""))[:5]
             exit_t = str(r.get("exit_time") or r.get("exit") or entry_t)[:5]
 
@@ -4536,8 +4729,299 @@ def the_scalper_backtest_report(symbol: str = "sensex") -> dict:
             "worst": min((x["pnl_points"] for x in trades), default=0.0),
             "lot_size": lot_size,
             "option_delta": 1.0,
-            "strategy_name": f"The Scalper ({'SENSEX' if is_sx else 'NIFTY'})",
+            "strategy_name": "15m EMA 9/21 (NIFTY Monthly Swing)" if is_15m_ema else f"The Scalper ({'SENSEX' if is_sx else 'NIFTY'})",
         },
+        "trades": trades,
+        "daily": sorted_daily,
+        "monthly": sorted_monthly,
+        "exit_reasons": sorted_reasons,
+    }
+
+
+def _parse_scalper_dt(date_str: str, time_str: str) -> "datetime":
+    t = str(time_str or "09:15")[:5]
+    if len(t) == 4:
+        t = "0" + t
+    try:
+        return datetime.strptime(f"{str(date_str)[:10]} {t}", "%Y-%m-%d %H:%M")
+    except Exception:
+        return datetime.strptime(f"{str(date_str)[:10]} 09:15", "%Y-%m-%d %H:%M")
+
+
+def _load_scalper_key_levels_candidates() -> list[dict]:
+    """Load Key Levels trades (NIFTY + SENSEX) in unified scalper format."""
+    cands = []
+    for fn, sym, lot in [
+        ("nifty_key_levels_trades.csv", "NIFTY", 65),
+        ("sensex_key_levels_trades.csv", "SENSEX", 20),
+    ]:
+        p = ROOT / "performance" / fn
+        if not p.exists():
+            continue
+        for r in read_csv_rows(p):
+            try:
+                dt = str(r.get("date", ""))[:10]
+                if not dt:
+                    continue
+                pts = round(float(r.get("pnl_points") or 0.0), 2)
+                opt_pts = float(r.get("option_pnl_points") or (pts * 0.5))
+                rs = round(opt_pts * lot, 2)
+                en_t = str(r.get("entry_time") or "09:15")[:5]
+                ex_t = str(r.get("exit_time") or en_t)[:5]
+                side = "CALL" if str(r.get("side", "")).upper() in ("LONG", "CALL", "CE") else "PUT"
+                cands.append({
+                    "strategy": "Key Levels",
+                    "prio": 2,
+                    "symbol": sym,
+                    "date": dt,
+                    "entry": en_t,
+                    "exit": ex_t,
+                    "en_dt": _parse_scalper_dt(dt, en_t),
+                    "ex_dt": _parse_scalper_dt(dt, ex_t),
+                    "side": side,
+                    "entry_price": round(float(r.get("entry_price") or 0.0), 2),
+                    "sl": round(float(r.get("sl") or 0.0), 2),
+                    "target": round(float(r.get("target") or 0.0), 2),
+                    "exit_price": round(float(r.get("exit_price") or 0.0), 2),
+                    "pnl_points": pts,
+                    "pnl_rupees": rs,
+                    "lot_size": lot,
+                    "reason": f"[{sym} Key Levels] {r.get('setup') or r.get('exit_reason') or 'KL'}",
+                    "exit_reason": str(r.get("exit_reason") or "KL"),
+                })
+            except Exception:
+                continue
+    return cands
+
+
+def the_scalper_key_levels_report() -> dict:
+    """Combined NIFTY + SENSEX Key Levels report under The Scalper."""
+    cands = _load_scalper_key_levels_candidates()
+    cands.sort(key=lambda x: (x["en_dt"], x["symbol"]))
+    return _build_scalper_portfolio_response(
+        cands,
+        strategy_name="Key Levels (NIFTY + SENSEX)",
+        apply_no_overlap=False,
+    )
+
+
+def the_scalper_portfolio_report() -> dict:
+    """Combined Intraday Scalper (50% Midpoint + Key Levels + 1m Scalper) with NO parallel runner."""
+    cands = []
+
+    # 1. 50% Midpoint (NIFTY)
+    mp_csv = ROOT / "performance" / "nifty_10y_midpoint_trades.csv"
+    if mp_csv.exists():
+        for r in read_csv_rows(mp_csv):
+            try:
+                dt = str(r.get("date", ""))[:10]
+                if not dt:
+                    continue
+                pts = round(float(r.get("pnl_points") or 0.0), 2)
+                rs = round(pts * 65.0 * 0.60, 2)
+                en_t = str(r.get("entry_time") or "09:15")[:5]
+                ex_t = str(r.get("exit_time") or en_t)[:5]
+                side = "CALL" if str(r.get("side", "")).upper() in ("LONG", "CALL", "CE") else "PUT"
+                cands.append({
+                    "strategy": "50% Midpoint",
+                    "prio": 1,
+                    "symbol": "NIFTY",
+                    "date": dt,
+                    "entry": en_t,
+                    "exit": ex_t,
+                    "en_dt": _parse_scalper_dt(dt, en_t),
+                    "ex_dt": _parse_scalper_dt(dt, ex_t),
+                    "side": side,
+                    "entry_price": round(float(r.get("entry_price") or 0.0), 2),
+                    "sl": round(float(r.get("sl") or 0.0), 2),
+                    "target": round(float(r.get("target") or 0.0), 2),
+                    "exit_price": round(float(r.get("exit_price") or 0.0), 2),
+                    "pnl_points": pts,
+                    "pnl_rupees": rs,
+                    "lot_size": 65,
+                    "reason": f"[NIFTY Midpoint] {r.get('reason') or 'MID'}",
+                    "exit_reason": str(r.get("reason") or "MID"),
+                })
+            except Exception:
+                continue
+
+    # 2. Key Levels (NIFTY + SENSEX)
+    cands.extend(_load_scalper_key_levels_candidates())
+
+    # 3. 1m Scalper (NIFTY + SENSEX)
+    for fn, sym, lot in [
+        ("the_scalper_nifty_trades.csv", "NIFTY", 65),
+        ("the_scalper_sensex_trades.csv", "SENSEX", 20),
+    ]:
+        p = ROOT / "performance" / fn
+        if not p.exists():
+            continue
+        for r in read_csv_rows(p):
+            try:
+                dt = str(r.get("date", ""))[:10]
+                if not dt:
+                    continue
+                pts = round(float(r.get("pnl_points") or r.get("pnl") or 0.0), 2)
+                rs = round(float(r.get("pnl_inr") or (pts * lot)), 2)
+                en_t = str(r.get("entry_time") or r.get("time") or "09:15")[:5]
+                ex_t = str(r.get("exit_time") or en_t)[:5]
+                side = "CALL" if str(r.get("side", "")).upper() in ("LONG", "CALL", "CE") else "PUT"
+                cands.append({
+                    "strategy": "1m Scalper",
+                    "prio": 3,
+                    "symbol": sym,
+                    "date": dt,
+                    "entry": en_t,
+                    "exit": ex_t,
+                    "en_dt": _parse_scalper_dt(dt, en_t),
+                    "ex_dt": _parse_scalper_dt(dt, ex_t),
+                    "side": side,
+                    "entry_price": round(float(r.get("entry_price") or r.get("entry") or 0.0), 2),
+                    "sl": round(float(r.get("sl") or 0.0), 2),
+                    "target": round(float(r.get("target") or 0.0), 2),
+                    "exit_price": round(float(r.get("exit_price") or r.get("exit") or 0.0), 2),
+                    "pnl_points": pts,
+                    "pnl_rupees": rs,
+                    "lot_size": lot,
+                    "reason": f"[{sym} 1m Scalper] {r.get('res') or r.get('exit_reason') or 'SCALP'}",
+                    "exit_reason": str(r.get("res") or r.get("exit_reason") or "SCALP"),
+                })
+            except Exception:
+                continue
+
+    cands.sort(key=lambda x: (x["en_dt"], x["prio"]))
+    return _build_scalper_portfolio_response(
+        cands,
+        strategy_name="The Scalper Combined (No Parallel Trades)",
+        apply_no_overlap=True,
+    )
+
+
+def _build_scalper_portfolio_response(cands: list[dict], strategy_name: str, apply_no_overlap: bool) -> dict:
+    standalone_map = {}
+    for c in cands:
+        st = standalone_map.setdefault(c["strategy"], {"trades": 0, "wins": 0, "points": 0.0, "rupees": 0.0})
+        st["trades"] += 1
+        if c["pnl_rupees"] > 0:
+            st["wins"] += 1
+        st["points"] = round(st["points"] + c["pnl_points"], 2)
+        st["rupees"] = round(st["rupees"] + c["pnl_rupees"], 2)
+
+    accepted = []
+    skipped_map = {}
+    active_until = None
+    for c in cands:
+        if apply_no_overlap and active_until is not None and c["en_dt"] < active_until:
+            skipped_map[c["strategy"]] = skipped_map.get(c["strategy"], 0) + 1
+            continue
+        accepted.append(c)
+        if apply_no_overlap:
+            active_until = c["ex_dt"]
+
+    trades, equity_pts, peak_pts, equity_rs, peak_rs = [], 0.0, 0.0, 0.0, 0.0
+    daily_map, monthly_map, reasons_map, active_map = {}, {}, {}, {}
+
+    for p in accepted:
+        equity_pts += p["pnl_points"]
+        peak_pts = max(peak_pts, equity_pts)
+        equity_rs += p["pnl_rupees"]
+        peak_rs = max(peak_rs, equity_rs)
+
+        ac = active_map.setdefault(p["strategy"], {"trades": 0, "wins": 0, "points": 0.0, "rupees": 0.0})
+        ac["trades"] += 1
+        if p["pnl_rupees"] > 0:
+            ac["wins"] += 1
+        ac["points"] = round(ac["points"] + p["pnl_points"], 2)
+        ac["rupees"] = round(ac["rupees"] + p["pnl_rupees"], 2)
+
+        trades.append({
+            "date": p["date"],
+            "symbol": p["symbol"],
+            "strategy_label": p["strategy"],
+            "side": p["side"],
+            "entry": p["entry"],
+            "entry_price": p["entry_price"],
+            "sl": p["sl"],
+            "target": p["target"],
+            "exit": p["exit"],
+            "exit_price": p["exit_price"],
+            "reason": p["reason"],
+            "pnl_points": p["pnl_points"],
+            "base_points": p["pnl_points"],
+            "pnl_rupees": p["pnl_rupees"],
+            "futures_rupees": p["pnl_rupees"],
+            "lots": 1,
+            "lot_size": p["lot_size"],
+            "equity": round(equity_pts, 2),
+            "drawdown": round(equity_pts - peak_pts, 2),
+        })
+
+        d = daily_map.setdefault(p["date"], {"date": p["date"], "points": 0.0, "rupees": 0.0, "trades": 0})
+        d["points"] = round(d["points"] + p["pnl_points"], 2)
+        d["rupees"] = round(d["rupees"] + p["pnl_rupees"], 2)
+        d["trades"] += 1
+
+        m = p["date"][:7]
+        monthly_map[m] = round(monthly_map.get(m, 0.0) + p["pnl_points"], 2)
+        reasons_map[p["exit_reason"]] = reasons_map.get(p["exit_reason"], 0) + 1
+
+    n = len(trades)
+    if n == 0:
+        return {"summary": {}, "trades": [], "monthly": [], "daily": [], "exit_reasons": [], "strategy_breakdown": []}
+
+    wins = sum(1 for x in trades if x["pnl_rupees"] > 0)
+    losses = sum(1 for x in trades if x["pnl_rupees"] < 0)
+    sorted_daily = sorted(daily_map.values(), key=lambda x: x["date"])
+    sorted_monthly = [{"month": m, "points": pts} for m, pts in sorted(monthly_map.items())]
+    sorted_reasons = [{"reason": r, "count": cnt} for r, cnt in sorted(reasons_map.items(), key=lambda item: -item[1])]
+
+    gw = sum(x["pnl_rupees"] for x in trades if x["pnl_rupees"] > 0)
+    gl = abs(sum(x["pnl_rupees"] for x in trades if x["pnl_rupees"] < 0))
+    pf = round(gw / gl, 2) if gl > 0 else 99.0
+    max_dd = round(min((x["drawdown"] for x in trades), default=0.0), 2)
+
+    breakdown = []
+    for s_name in ("50% Midpoint", "Key Levels", "1m Scalper"):
+        if s_name not in standalone_map and s_name not in active_map:
+            continue
+        st = standalone_map.get(s_name, {"trades": 0, "wins": 0, "points": 0.0, "rupees": 0.0})
+        ac = active_map.get(s_name, {"trades": 0, "wins": 0, "points": 0.0, "rupees": 0.0})
+        breakdown.append({
+            "strategy": s_name,
+            "trades": ac["trades"],
+            "wins": ac["wins"],
+            "win_rate_pct": round(100.0 * ac["wins"] / ac["trades"], 1) if ac["trades"] else 0.0,
+            "points": ac["points"],
+            "rupees": ac["rupees"],
+            "skipped_overlap": skipped_map.get(s_name, 0),
+            "standalone_trades": st["trades"],
+            "standalone_points": st["points"],
+            "standalone_rupees": st["rupees"],
+        })
+
+    return {
+        "summary": {
+            "from": sorted_daily[0]["date"] if sorted_daily else "",
+            "to": sorted_daily[-1]["date"] if sorted_daily else "",
+            "days": len(sorted_daily),
+            "trades": n,
+            "wins": wins,
+            "losses": losses,
+            "win_rate_pct": round(100.0 * wins / n, 2) if n else 0.0,
+            "profit_factor": pf,
+            "total_points": round(equity_pts, 2),
+            "base_points": round(equity_pts, 2),
+            "avg_points": round(equity_pts / n, 2) if n else 0.0,
+            "total_rupees": round(equity_rs, 2),
+            "max_drawdown": max_dd,
+            "best": max((x["pnl_points"] for x in trades), default=0.0),
+            "worst": min((x["pnl_points"] for x in trades), default=0.0),
+            "skipped_overlap": sum(skipped_map.values()),
+            "lot_size": 1,
+            "option_delta": 1.0,
+            "strategy_name": strategy_name,
+        },
+        "strategy_breakdown": breakdown,
         "trades": trades,
         "daily": sorted_daily,
         "monthly": sorted_monthly,
@@ -4579,8 +5063,10 @@ def vix_master_spot_trades_for_day(date: str, symbol: str = "NIFTY") -> list:
 
 def the_scalper_spot_trades_for_day(date: str, symbol: str = "SENSEX") -> list:
     """Spot trades for The Scalper on date with accurate entry & exit places."""
-    is_sx = "sensex" in symbol.lower()
-    fname = "the_scalper_sensex_trades.csv" if is_sx else "the_scalper_nifty_trades.csv"
+    sym_l = symbol.lower()
+    is_15m_ema = "15m_ema" in sym_l
+    is_sx = "sensex" in sym_l and not is_15m_ema
+    fname = "the_scalper_15m_ema_trades.csv" if is_15m_ema else ("the_scalper_sensex_trades.csv" if is_sx else "the_scalper_nifty_trades.csv")
     csv_path = ROOT / "performance" / fname
     if not csv_path.exists():
         return []
@@ -4615,6 +5101,47 @@ def the_scalper_spot_trades_for_day(date: str, symbol: str = "SENSEX") -> list:
                 "trigger_label": f"[{reason}] BUY {chart_side}",
                 "trigger_reason": reason,
                 "engine": "SCALPER",
+            })
+    return out
+
+
+def midpoint_spot_trades_for_day(date: str, *, confirmation: bool = False) -> list:
+    """Return the selected 50% Midpoint backtest's spot trades for a session."""
+    csv_path = MIDPOINT_CONFIRMATION_CSV if confirmation else ROOT / "performance" / "nifty_10y_midpoint_trades.csv"
+    if not csv_path.exists():
+        return []
+    out = []
+    for r in read_csv_rows(csv_path):
+        if r.get("date") == date:
+            side = str(r.get("side", "LONG")).upper()
+            chart_side = "CALL" if side in ("LONG", "CALL", "CE") else "PUT"
+            entry_spot = round(float(r.get("entry_price") or r.get("entry") or 0.0), 2)
+            exit_spot = round(float(r.get("exit_price") or r.get("exit") or entry_spot), 2)
+            sl_spot = round(float(r.get("sl") or 0.0), 2)
+            tgt_spot = round(float(r.get("target") or 0.0), 2)
+            pts = round(float(r.get("pnl_points") or r.get("pnl") or 0.0), 2)
+            res = str(r.get("reason") or r.get("exit_reason") or "TIME_EXIT")
+            entry_t = str(r.get("entry_time") or r.get("time") or "")[:5]
+            exit_t = str(r.get("exit_time") or r.get("exit") or entry_t)[:5]
+            out.append({
+                "side": chart_side,
+                "entry": entry_t,
+                "entry_price": entry_spot,
+                "sl": sl_spot,
+                "target": tgt_spot,
+                "exit": exit_t,
+                "exit_price": exit_spot,
+                "reason": f"[50% Midpoint] {res}",
+                "pnl_points": pts,
+                "base_points": pts,
+                "lots": 1,
+                "strategy_label": "50% Midpoint",
+                "trigger_label": f"[50% Midpoint] BUY {chart_side}",
+                "trigger_reason": res,
+                "engine": "MIDPOINT",
+                **({"mid": float(r["mid"]), "range_high": float(r["range_high"]),
+                    "range_low": float(r["range_low"]), "range_fixed_at": r["range_fixed_at"]}
+                   if confirmation else {}),
             })
     return out
 
@@ -5422,11 +5949,13 @@ def vix_trend_runner_backtest_report(csv_path: Path | None = None, lot_size: int
             pts_to_use = w_pts if use_weighted else pnl_pts
             equity += pts_to_use
             peak = max(peak, equity)
-            reason = str(r.get("exit_reason", ""))
+            is_midpoint = csv_path.name in {"nifty_10y_midpoint_trades.csv", MIDPOINT_CONFIRMATION_CSV.name}
+            reason = str(r.get("reason") or "") if is_midpoint else str(r.get("exit_reason", ""))
             is_a_plus = _row_is_a_plus(r, sym)
 
             sl_spot = round(float(r.get("sl") or r.get("initial_sl") or (entry_spot - 28.0 if side == "CALL" else entry_spot + 28.0)), 2)
-            tgt_spot = round(float(r.get("target") or (entry_spot + 200.0 if side == "CALL" else entry_spot - 200.0)), 2)
+            tgt_spot = (None if is_midpoint and not r.get("target") else
+                        round(float(r.get("target") or (entry_spot + 200.0 if side == "CALL" else entry_spot - 200.0)), 2))
 
             opt_rs = round(float(r.get("pnl_rupees") or (pts_to_use * lot_size * option_delta)), 2)
             fut_rs = round(float(r.get("futures_pnl_rupees") or (pts_to_use * lot_size)), 2)
@@ -6998,6 +7527,9 @@ class Handler(BaseHTTPRequestHandler):
             elif strategy_param in ("compression_scalp", "sniper", "scalp", "micro_scalp"):
                 selected_option_trades = live_scalp_fills
                 selected_paper_trades = []
+            elif strategy_param == "midpoint_confirmation":
+                selected_option_trades = []
+                selected_paper_trades = []
             elif strategy_param in ("midpoint",):
                 selected_option_trades = midpoint_fills
                 selected_paper_trades = paper_trades
@@ -7025,8 +7557,8 @@ class Handler(BaseHTTPRequestHandler):
                 rule_trades = nifty_key_levels_spot_trades_for_day(date)
             elif strategy_param in ("master_portfolio", "master_portfolio_nifty", "master_portfolio_sensex", "master_portfolio_all", "portfolio", "unified_master"):
                 rule_trades = master_portfolio_spot_trades_for_day(date, symbol)
-            elif strategy_param in ("the_scalper", "the_scalper_sensex", "the_scalper_nifty", "the_scalper_all", "scalper"):
-                effective_sym = "SENSEX" if "sensex" in strategy_param.lower() else ("NIFTY" if "nifty" in strategy_param.lower() else symbol)
+            elif strategy_param in ("the_scalper", "the_scalper_sensex", "the_scalper_nifty", "the_scalper_all", "the_scalper_15m_ema", "scalper"):
+                effective_sym = "15m_ema" if "15m_ema" in strategy_param.lower() else ("SENSEX" if "sensex" in strategy_param.lower() else ("NIFTY" if "nifty" in strategy_param.lower() else symbol))
                 rule_trades = the_scalper_spot_trades_for_day(date, effective_sym)
             elif strategy_param in ("gap_and_go", "gap_and_go_williams", "gap_williams", "williams", "gap_and_go_nifty", "gap_and_go_sensex", "gap_and_go_all"):
                 rule_trades = gap_and_go_spot_trades_for_day(date, symbol)
@@ -7047,6 +7579,8 @@ class Handler(BaseHTTPRequestHandler):
             elif strategy_param in ("pivot_runner", "pivot", "nrml_pivot", "nrml_pivot_overnight", "pivot_overnight", "pivot_runner_nifty", "pivot_runner_sensex"):
                 effective_sym = "SENSEX" if "sensex" in strategy_param.lower() else ("NIFTY" if "nifty" in strategy_param.lower() else symbol)
                 rule_trades = pivot_runner_spot_trades_for_day(date, effective_sym)
+            elif strategy_param in ("midpoint", "10y_midpoint", "midpoint_confirmation"):
+                rule_trades = midpoint_spot_trades_for_day(date, confirmation=strategy_param == "midpoint_confirmation")
             else:
                 rule_trades = current_rule_trades(df, symbol=symbol)
 
@@ -7059,7 +7593,23 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
 
+            is_midpoint = strategy_param in ("midpoint", "10y_midpoint")
             setup_obj = setup_info(df)
+            if strategy_param == "midpoint_confirmation":
+                for key in ("mid", "range_high", "range_low", "range_fixed_at", "buffer", "armed"):
+                    setup_obj.pop(key, None)
+                if rule_trades:
+                    setup_obj.update({key: rule_trades[0][key] for key in ("mid", "range_high", "range_low", "range_fixed_at")})
+                    setup_obj["buffer"] = 3.0
+            elif is_midpoint and date == today() and not df.empty and df.iloc[0]["timestamp"].strftime("%H:%M") == "09:15":
+                opening = df.iloc[0]
+                high, low = float(opening["high"]), float(opening["low"])
+                setup_obj.update(range_high=high, range_low=low, mid=(high + low) / 2,
+                                 buffer=3.0, range_fixed_at="09:15")
+            elif is_midpoint:
+                dyn_s = dyn_swing_midpoint_setup(df)
+                if dyn_s:
+                    setup_obj.update(dyn_s)
             pivots_obj = get_daily_pivots_for_day(date, symbol=symbol)
             if pivots_obj:
                 setup_obj["pivots"] = pivots_obj
@@ -7257,6 +7807,9 @@ class Handler(BaseHTTPRequestHandler):
                 "dual_confluence": DUAL_CONFLUENCE_STATE,
                 "logs": list(reversed(ENGINE_TELEMETRY_LOGS))
             })
+        elif url.path in ("/api/midpoint-scalper-paper", "/api/midpoint-gt70-paper"):
+            self._json({"strategy": "50% Midpoint", "mode": "paper", "max_trades_per_session": 1,
+                        **_wide_midpoint_status})
         elif url.path == "/api/log":
             n = min(int(q.get("lines", ["200"])[0]), 2000)
             self._json(today_log(LIVE_DIR / "capture.log", n))
@@ -7339,10 +7892,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(gap_and_go_backtest_report("sensex"))
             elif strategy in ("the_scalper_all", "the_scalper_combined", "scalper_all"):
                 self._json(the_scalper_backtest_report("all"))
+            elif strategy in ("the_scalper_portfolio", "scalper_portfolio"):
+                self._json(the_scalper_portfolio_report())
+            elif strategy in ("the_scalper_key_levels", "scalper_key_levels"):
+                self._json(the_scalper_key_levels_report())
             elif strategy in ("the_scalper", "the_scalper_sensex", "scalper_sensex"):
                 self._json(the_scalper_backtest_report("sensex"))
             elif strategy in ("the_scalper_nifty", "scalper_nifty"):
                 self._json(the_scalper_backtest_report("nifty"))
+            elif strategy in ("the_scalper_15m_ema", "scalper_15m_ema"):
+                self._json(the_scalper_backtest_report("15m_ema"))
             elif strategy in ("vix_master_nifty", "nifty_vix_master", "vix_master"):
                 self._json(nifty_vix_master_backtest_report())
             elif strategy in ("vix_master_sensex", "sensex_vix_master"):
@@ -7351,6 +7910,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(sensex_vix_divergence_backtest_report())
             elif strategy in ("vix_divergence", "vix_trap", "vix_reversal", "vix", "vix_dynamic"):
                 self._json(vix_divergence_backtest_report())
+            elif strategy == "midpoint_confirmation":
+                self._json(vix_trend_runner_backtest_report(MIDPOINT_CONFIRMATION_CSV))
             elif strategy in ("midpoint", "10y_midpoint"):
                 midpoint_file = ROOT / "performance" / "nifty_10y_midpoint_trades.csv"
                 if midpoint_file.exists():
@@ -7674,7 +8235,8 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path in ("/api/sync-trades", "/api/trades/sync"):
             self._json(run_git_trades_sync(reason="manual_ui"))
         elif url.path in ("/api/backtest/sync", "/api/backtest/update", "/api/update-backtests"):
-            self._json(trigger_backtest_sync(reason="manual_ui"))
+            result = trigger_backtest_sync(reason="manual_ui", strategy=self._body().get("strategy", ""))
+            self._json(result if result["ok"] else {"error": result["message"]}, 200 if result["ok"] else 409)
         elif url.path == "/api/capture/start":
             self._json(start_capture())
         elif url.path == "/api/capture/stop":
@@ -7903,7 +8465,66 @@ def daily_session_rollover_loop() -> None:
         time.sleep(15)
 
 
+_wide_midpoint_status = {"status": "starting"}
+
+
+def _wide_midpoint_paper_loop():
+    from tempfile import NamedTemporaryFile
+
+    from live_option_pricing import get_live_option_ltp
+    from option_paper import advance_midpoint_paper
+
+    global _wide_midpoint_status
+    store = ROOT / "paper" / "midpoint"
+    store.mkdir(parents=True, exist_ok=True)
+    while True:
+        now = datetime.now(IST)
+        day, hm = now.date().isoformat(), now.strftime("%H:%M")
+        path = store / f"imp_bo_gt70_{day}.json"
+        state = {}
+        try:
+            if path.exists():
+                state = json.loads(path.read_text(encoding="utf-8"))
+            terminal = state.get("status") in {"closed", "signal missed"}
+            if terminal:
+                result = state
+            elif not is_market_weekday(now) or hm < "09:16":
+                result = {"status": "waiting for market open"}
+            elif hm > "10:01" and not state.get("position"):
+                result = {"status": "entry window closed"}
+            else:
+                opening = now.replace(hour=9, minute=15, second=0, microsecond=0)
+                cutoff = min(now.replace(second=0, microsecond=0), opening + timedelta(minutes=106))
+                ready = midpoint_closed_bars(day, cutoff)
+                result = advance_midpoint_paper(now, ready.to_dict("records"), state, get_live_option_ltp)
+                expected_count = int((cutoff - opening).total_seconds() // 60)
+                if len(ready) < expected_count and result.get("status") == "monitoring":
+                    result = {"status": "waiting for closed NIFTY candles"}
+            if result != state and (path.exists() or result.get("position") or result.get("trade") or result.get("signal_bar")):
+                with NamedTemporaryFile(mode="w", encoding="utf-8", dir=store, delete=False) as file:
+                    pending = Path(file.name)
+                    json.dump(result, file)
+                try:
+                    pending.replace(path)
+                finally:
+                    pending.unlink(missing_ok=True)
+            _wide_midpoint_status = {**result, "date": day}
+        except Exception as exc:
+            _wide_midpoint_status = {**state, "date": day, "status": "data unavailable", "error": type(exc).__name__}
+        time.sleep(8)
+
+
+def serve_local_dashboard():
+    with ThreadingHTTPServer((HOST, PORT), Handler) as server:
+        threading.Thread(target=_wide_midpoint_paper_loop, name="midpoint-scalper-paper", daemon=True).start()
+        print(f"Dashboard: http://{HOST}:{PORT}/backtest", flush=True)
+        server.serve_forever()
+
+
 if __name__ == "__main__":
+    if "--dashboard-only" in sys.argv:
+        serve_local_dashboard()
+        sys.exit(0)
     threading.Thread(target=daily_session_rollover_loop, daemon=True, name="daily-session-rollover").start()
     threading.Thread(target=hero_zero_capture_loop, daemon=True, name="hero-zero-capture").start()
     threading.Thread(target=sensex_expiry_collector_loop, daemon=True, name="sensex-expiry-collector").start()
