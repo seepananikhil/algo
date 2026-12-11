@@ -4,31 +4,44 @@ Historical Weekly Expiry Option Intraday OHLC data (1-minute candles) aligned wi
 
 ## Data Structure
 
+Written by `scripts/fetch_weekly_options.py` (Kotak Neo): for each session it saves
+**both** a combined per-day CSV **and** per-strike partitions under the date folder.
+
 ```text
 options_data/
+├── banknifty/
+│   └── 1min/2026/11/2026-11-03/3150000/{CE,PE}.csv   (tracked so far; new dates gitignored)
 ├── nifty/
 │   ├── 1min/
 │   │   └── 2026/
 │   │       └── 10/
-│   │           ├── NIFTY_options_1min_2026-10-08.csv
+│   │           ├── NIFTY_options_1min_2026-10-08.csv        # combined spot + ±15 strikes, CE+PE
 │   │           └── NIFTY_options_1min_2026-10-15.csv
-│   ├── parquet/               # Parquet files built with DuckDB (not in git)
+│   │       └── 11/
+│   │           └── 2026-11-03/
+│   │               ├── spot.csv                              # INDEX candles only
+│   │               └── 2625000/{CE,PE}.csv                   # per-strike partitions
+│   ├── parquet/               # DuckDB master catalogs (tracked; regenerable)
+│   │   ├── .gitkeep
 │   │   └── NIFTY_options_master.parquet
 │   ├── scripts/
-│   │   └── build_parquet.sql  # DuckDB script to compile Parquet files
+│   │   └── build_parquet.sql  # DuckDB script to compile Parquet files (paths relative to this folder — do not move)
 │   └── README.md
 │
 └── sensex/
-    ├── 1min/
-    │   └── 2026/
-    │       └── 10/
-    │           └── SENSEX_options_1min_2026-10-08.csv
-    ├── parquet/               # Parquet files built with DuckDB (not in git)
-    │   └── SENSEX_options_master.parquet
-    ├── scripts/
-    │   └── build_parquet.sql
+    ├── 1min/2026/10/SENSEX_options_1min_2026-10-08.csv
+    ├── parquet/{.gitkeep, SENSEX_options_master.parquet}
+    ├── scripts/build_parquet.sql
     └── README.md
 ```
+
+> **Git hygiene (2026-12-11):** `.gitignore` now excludes `options_data/*/1min/`
+> and `options_data/*/parquet/*.parquet`, so future daily fetches/rebuilds no
+> longer flood `git status`. Files already tracked stay tracked. The 17.5k-file
+> regenerable cache `captured_data/dhan_option_trade_cache/` (used by
+> `scripts/backtest_real_options_5y.py`) is likewise ignored. To bring new
+> 1min dates into git, force-add them, e.g.
+> `git add -f options_data/nifty/1min/2026/12/...`.
 
 ## File Format
 

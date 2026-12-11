@@ -61,3 +61,19 @@ performance/live_*.csv
 # Multi-tenant SQLite database & client credentials
 data/*.db
 data/accounts.db
+
+# --- Organised 2026-12-11: options data caches & nested repo ---
+# Dhan option-trade cache (17.5k JSONs, regenerable; read by scripts/backtest_real_options_5y.py)
+captured_data/dhan_option_trade_cache/
+# Weekly ATM option series W2 variants (unreferenced; ATM series above stay tracked)
+captured_data/dhan_nifty_options/1min/NIFTY_ATM_W2_*.csv
+captured_data/dhan_sensex_options/1min/SENSEX_ATM_W2_*.csv
+# Daily-fetched 1min option chains — new dates only; already-tracked CSVs stay tracked
+options_data/banknifty/1min/
+options_data/nifty/1min/
+options_data/sensex/1min/
+# Rebuilt DuckDB parquet master files (regenerable via scripts/rebuild_parquet_catalogs.py; .gitkeep stays tracked)
+options_data/nifty/parquet/*.parquet
+options_data/sensex/parquet/*.parquet
+# Nested standalone repo (has its own .git, DB and tests)
+hardstop/
