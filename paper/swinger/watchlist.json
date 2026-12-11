@@ -1,51 +1,42 @@
 {
   "watchlist": [
     {
-      "symbol": "RENUKA",
-      "name": "RENUKA",
-      "alert_date": "2026-12-04",
-      "alert_price": 20.76,
-      "current_price": 20.76,
-      "ema20": 18.79,
-      "distance_to_ema20_pct": 10.5,
-      "target_pb_price": 20.22,
-      "blast_low": 19.14,
-      "stars": 4,
-      "leg": 1,
-      "cooldown_ready": false,
-      "status": "OVEREXTENDED BLAST"
-    },
-    {
       "symbol": "SAKSOFT",
       "name": "SAKSOFT",
       "alert_date": "2026-12-04",
       "alert_price": 141.27,
-      "current_price": 141.27,
-      "ema20": 125.6,
-      "distance_to_ema20_pct": 12.5,
+      "current_price": 165.0,
+      "ema20": 136.61,
+      "distance_to_ema20_pct": 20.8,
       "target_pb_price": 132.36,
       "blast_low": 118.99,
       "stars": 4,
       "leg": 2,
       "cooldown_ready": false,
-      "status": "OVEREXTENDED BLAST"
+      "status": "COOLING TOWARDS 20 EMA",
+      "pullback_pct": 16.8
     },
     {
-      "symbol": "OLAELEC",
-      "name": "OLAELEC",
-      "alert_date": "2026-12-04",
-      "alert_price": 34.08,
-      "current_price": 34.08,
-      "ema20": 32.39,
-      "distance_to_ema20_pct": 5.2,
-      "target_pb_price": 32.13,
-      "blast_low": 29.1,
+      "symbol": "KEC",
+      "name": "Kec International Limited",
+      "alert_date": "2026-12-10",
+      "alert_price": 318.5,
+      "alert_gain_pct": 8.52,
+      "alert_rsi": 55.0,
+      "current_price": 318.5,
+      "current_rsi": 55.0,
+      "ema20": 304.01,
+      "distance_to_ema20_pct": 4.8,
+      "pullback_pct": 0.0,
+      "target_pb_price": 309.1,
+      "blast_low": 292.3,
       "stars": 4,
-      "leg": 2,
+      "leg": 1,
       "cooldown_ready": false,
-      "status": "OVEREXTENDED BLAST"
+      "status": "OVEREXTENDED BLAST",
+      "notes": "Leg 1 Turnaround (+8.5%). 4-Star setup. Waiting for retracement to ~Rs.309.1 (or 20 EMA)."
     }
   ],
-  "last_updated": "2026-12-04T17:34:28.471642+05:30",
-  "count": 3
+  "last_updated": "2026-12-10T15:41:36.828891+05:30",
+  "count": 2
 }

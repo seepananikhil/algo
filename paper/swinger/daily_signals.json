@@ -1,42 +1,146 @@
 {
-  "last_scan_time": "2026-12-04T16:31:35.940712+05:30",
-  "count": 3,
+  "last_scan_time": "2026-12-10T15:41:25.767637+05:30",
+  "count": 2,
   "signals": [
     {
       "sr": 1,
-      "nsecode": "SAKSOFT",
-      "name": "Saksoft Limited",
-      "bsecode": "590051",
-      "close": 141.27,
-      "per_chg": 19.99,
-      "volume": 20064782,
+      "nsecode": "KEC",
+      "name": "Kec International Limited",
+      "bsecode": "532714",
+      "close": 318.5,
+      "per_chg": 8.52,
+      "volume": 28387732,
       "leg": 1,
       "strategy_leg": "LEG1_TURNAROUND"
     },
     {
       "sr": 2,
-      "nsecode": "OLAELEC",
-      "name": "Ola Electric Mobility Ltd",
-      "bsecode": "544225",
-      "close": 34.11,
-      "per_chg": 18.27,
-      "volume": 716513119,
-      "leg": 1,
-      "strategy_leg": "LEG1_TURNAROUND"
-    },
-    {
-      "sr": 3,
-      "nsecode": "RENUKA",
-      "name": "Shree Renuka Sugars Limited",
-      "bsecode": "532670",
-      "close": 20.77,
-      "per_chg": 6.57,
-      "volume": 51282327,
+      "nsecode": "SWIGGY",
+      "name": "Swiggy Ltd",
+      "bsecode": "544285",
+      "close": 193.77,
+      "per_chg": 6.29,
+      "volume": 92556502,
       "leg": 1,
       "strategy_leg": "LEG1_TURNAROUND"
     }
   ],
   "history": [
+    {
+      "date": "2026-12-10",
+      "scan_time": "2026-12-10T15:41:25.767637+05:30",
+      "count": 2,
+      "signals": [
+        {
+          "sr": 1,
+          "nsecode": "KEC",
+          "name": "Kec International Limited",
+          "bsecode": "532714",
+          "close": 318.5,
+          "per_chg": 8.52,
+          "volume": 28387732,
+          "leg": 1,
+          "strategy_leg": "LEG1_TURNAROUND"
+        },
+        {
+          "sr": 2,
+          "nsecode": "SWIGGY",
+          "name": "Swiggy Ltd",
+          "bsecode": "544285",
+          "close": 193.77,
+          "per_chg": 6.29,
+          "volume": 92556502,
+          "leg": 1,
+          "strategy_leg": "LEG1_TURNAROUND"
+        }
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "scan_time": "2026-12-09T17:27:51.320546+05:30",
+      "count": 0,
+      "signals": []
+    },
+    {
+      "date": "2026-12-08",
+      "scan_time": "2026-12-08T22:28:04.231812+05:30",
+      "count": 1,
+      "signals": [
+        {
+          "sr": 1,
+          "nsecode": "AURIONPRO",
+          "name": "Aurionpro Solutions Limited",
+          "bsecode": "532668",
+          "close": 680.15,
+          "per_chg": 20,
+          "volume": 11769287,
+          "leg": 1,
+          "strategy_leg": "LEG1_TURNAROUND"
+        }
+      ]
+    },
+    {
+      "date": "2026-12-07",
+      "scan_time": "2026-12-07T15:40:44.042806+05:30",
+      "count": 5,
+      "signals": [
+        {
+          "sr": 1,
+          "nsecode": "KPITTECH",
+          "name": "KPIT Technologies Ltd",
+          "bsecode": "542651",
+          "close": 546.9,
+          "per_chg": 6.94,
+          "volume": 9978421,
+          "leg": 1,
+          "strategy_leg": "LEG1_TURNAROUND"
+        },
+        {
+          "sr": 2,
+          "nsecode": "SWANCORP",
+          "name": "Swan Corp Ltd",
+          "bsecode": "503310",
+          "close": 252.7,
+          "per_chg": 5.42,
+          "volume": 9083839,
+          "leg": 1,
+          "strategy_leg": "LEG1_TURNAROUND"
+        },
+        {
+          "sr": 3,
+          "nsecode": "SAKSOFT",
+          "name": "Saksoft Limited",
+          "bsecode": "590051",
+          "close": 156.5,
+          "per_chg": 10.78,
+          "volume": 112273068,
+          "leg": 1,
+          "strategy_leg": "LEG1_TURNAROUND"
+        },
+        {
+          "sr": 4,
+          "nsecode": "NACLIND",
+          "name": "NACL Industries Ltd",
+          "bsecode": "524709",
+          "close": 125.84,
+          "per_chg": 10.15,
+          "volume": 15309316,
+          "leg": 1,
+          "strategy_leg": "LEG1_TURNAROUND"
+        },
+        {
+          "sr": 5,
+          "nsecode": "DELTACORP",
+          "name": "Delta Corp Limited",
+          "bsecode": "532848",
+          "close": 85.05,
+          "per_chg": 10.11,
+          "volume": 58170370,
+          "leg": 1,
+          "strategy_leg": "LEG1_TURNAROUND"
+        }
+      ]
+    },
     {
       "date": "2026-12-04",
       "scan_time": "2026-12-04T16:31:35.940712+05:30",
