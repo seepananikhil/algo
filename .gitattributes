@@ -1,0 +1,48 @@
+# Keep the repository stable across Windows (CRLF) and Linux (LF) checkouts.
+# Text/code normalises to LF in-repo; data artefacts are treated as binary so
+# they don't produce noisy diffs or accidental line-ending rewrites.
+
+* text=auto eol=lf
+
+*.py text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.cjs text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.sql text eol=lf
+*.toml text eol=lf
+*.ini text eol=lf
+*.cfg text eol=lf
+*.txt text eol=lf
+Dockerfile text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+
+# Binary artefacts: never line-ending-convert or diff as text.
+*.csv binary
+*.parquet binary
+*.db binary
+*.db-wal binary
+*.db-shm binary
+*.pkl binary
+*.pickle binary
+*.joblib binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.eot binary
+*.zip binary
+*.gz binary

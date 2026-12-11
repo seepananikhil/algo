@@ -258,3 +258,31 @@ Open `http://localhost:8090` in your browser.
 - `master_portfolio_config.json`: Spot ratchet thresholds, sizing limits, and strategy flags.
 - `STOP_TRADING`: Emergency kill switch file. Creating this file immediately halts all order execution.
 - `captured_data/risk_guardian_lock.json`: Automated lock triggered if daily loss limit is breached. Auto-resets at midnight.
+
+---
+
+## 🗂️ Repository Organisation
+
+The repo is organised by runtime role. **Do not move top-level entrypoints casually** — systemd units, PM2 (`ecosystem.config.cjs`), cron, `.github/workflows/*`, and `update.sh` reference these paths directly.
+
+| Path | Purpose | Notes |
+|---|---|---|
+| `app_server.py` | Master daemon: web UI/API (:8090), strategy loops, reconciliation | Entry point for `algo.service`, PM2, Docker, Azure |
+| `web/` | React + Vite dashboard source (`web/src`); `web/dist` is the built bundle | `app_server.py` serves `web/dist`; `update.sh` may reuse a committed build to skip npm on the VM |
+| `strategies/` | Packaged strategy modules (`trend_runner`, `midpoint_scalper`, `key_levels`, `phoenix_swinger`) | Prefer new strategy code here over new root-level `*_strategy.py` files |
+| `scripts/` | Operational jobs: data fetch/update, parquet rebuilds, preflight (`scripts/preflight_check.py`), sync (`scripts/sync_trades.sh`), systemd installers | Daily GitHub Actions pipeline lives here |
+| `historical_data/` | Spot OHLC history by symbol (`nifty50`, `sensex`, `banknifty`) with per-dataset `scripts/build_parquet.sql` | Tracked; updated by `scripts/update_spot_history.py` |
+| `options_data/` | Weekly 1-min option chains by symbol/date/strike + DuckDB master parquets | New `1min/` dates and rebuilt `*.parquet` are gitignored; see `options_data/README.md` |
+| `captured_data/` | Live/intraday captures and broker caches | Mostly ignored; `dhan_option_trade_cache/` is a regenerable cache (17.5k JSONs) and is ignored |
+| `performance/` | Backtest/paper-trade ledgers (`*trades*.csv`, `*paper*.csv`) | Force-added by `scripts/sync_trades.sh` and the daily workflow — this is intentional audit-trail behaviour |
+| `paper/` | Paper-trading state (e.g. `paper/swinger/*.json`) | Tracked state; `*_backup*.json` files are historical snapshots, not source |
+| `execution_engine/` | Embedded/standalone execution engine checkout | ⚠️ tracked as a gitlink (`160000`) **without** `.gitmodules`; treat pointer updates deliberately — see Git history for `execution_engine` |
+| `hardstop/` | Nested standalone risk-guardian project (own `.git`, DB, tests) | Gitignored from this repo; manage inside `hardstop/` itself |
+| Root (`*.py`, `*.sh`, `*.bat`) | Legacy/live entrypoints: capture (`kotak_capture.py`), runners (`*_paper.py`), backtests (`run_*.py`), deploy helpers | Keep names stable; new one-off experiments belong in `scripts/` or `scratch/` (ignored) |
+
+**Generated / local-only (ignored):** virtualenvs, `node_modules`, logs, `tmp/`, `scratch/`,
+broker credential files (`neo_config.json`, `fyers_config.json`, `telegram_config.json`, `.env`),
+SQLite DBs under `data/`, and the caches listed above.
+
+**Line endings:** `.gitattributes` pins text files to LF in the repo (Windows checkouts may
+still use CRLF locally) and marks data/parquet/DB artefacts as binary, so diffs stay readable.
