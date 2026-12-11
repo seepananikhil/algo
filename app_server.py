@@ -206,7 +206,7 @@ def refresh_midpoint_confirmation() -> str:
         rows.append({
             "date": date, "side": "LONG" if sign == 1 else "SHORT", "entry_time": entry["hm"],
             "entry_price": round(entry["entry"], 2), "sl": round(entry["entry"] - sign * 30, 2),
-            "target": round(entry["entry"] + sign * 80, 2), "exit_time": bars[index]["hm"],
+            "target": round(entry["entry"] + sign * 100, 2), "exit_time": bars[index]["hm"],
             "exit_price": round(price, 2), "reason": f"{entry['kind']}:{reason}",
             "pnl_points": round(sign * (price - entry["entry"]), 2),
             "gap_points": round(sign * (price_gap - entry["entry"]), 2),

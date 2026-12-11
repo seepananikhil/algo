@@ -32,6 +32,18 @@ def midpoint_entry_signal(bars):
                 "hm": bar["hm"], "kind": kind, "range_high": max(c["high"] for c in opening),
                 "range_low": min(c["low"] for c in opening), "range_fixed_at": bars[range_end]["hm"]}
 
+    def buffer_confirmed(index, sign, midpoint):
+        """Late entries (>09:35) must CLOSE beyond the midpoint buffer on the trade side.
+
+        A trigger candle that only closes inside/near the buffer band (e.g. Dec-10: close
+        +1.95 past mid vs 5.0 buffer) never confirmed - invalidate the setup instead of
+        entering. Early (<=09:35) setups keep their existing close conditions.
+        """
+        bar = bars[index]
+        if bar["hm"] <= "09:35":
+            return True
+        return sign * bar["close"] - sign * midpoint > midpoint_strategy.MIDPOINT_BUFFER_POINTS
+
     if high - low >= 20:
         if second["close"] > opening_mid and third["low"] <= opening_mid + 3:
             if third["close"] > max(opening_mid, third["open"]):
@@ -98,19 +110,25 @@ def midpoint_entry_signal(bars):
         prev_near = previous["low"] if sign == 1 else -previous["high"]
         opening, close = sign * bar["open"], sign * bar["close"]
         if close > max(mid, opening) and (near <= mid + 3 or mid - 10 <= prev_near <= mid + 3):
+            if not buffer_confirmed(i, sign, midpoint):
+                return None  # late weak close inside buffer -> setup invalidated (Dec-10 case)
             return entry_at(i, sign, midpoint, "BOUNCE", end)
         spread = max(0.01, far - near)
         if not broke and bar["hm"] <= "09:35" and close > max(edge, opening):
             if width <= 70 and (close - opening) / spread >= 0.50 and (far - close) / spread <= 0.15:
-                return entry_at(i, sign, midpoint, "IMP_BO", end)
+                if buffer_confirmed(i, sign, midpoint):
+                    return entry_at(i, sign, midpoint, "IMP_BO", end)
             if width > 70 and close - opening >= 15 and (far - close) / spread <= 0.10:
-                return entry_at(i, sign, midpoint, "IMP_BO_GT70", end)
+                if buffer_confirmed(i, sign, midpoint):
+                    return entry_at(i, sign, midpoint, "IMP_BO_GT70", end)
         if not broke and i <= start + 6 and close < min(mid - 6, opening):
             broke = True
             continue
         if broke and i <= start + 8 and far >= mid - 3 and close <= mid:
             if (far - max(opening, close)) / spread >= 0.35:
-                return entry_at(i, -sign, midpoint, "BRK_RETEST_REV", end)
+                if buffer_confirmed(i, -sign, midpoint):
+                    return entry_at(i, -sign, midpoint, "BRK_RETEST_REV", end)
+                return None  # late reverse entry did not close beyond buffer -> invalidated
     return None
 
 
@@ -118,7 +136,7 @@ def midpoint_trade_exit(bars, signal):
     """Replay the exporter stop, target and trailing rules on closed candles."""
     i, sign = signal["index"], signal["sign"]
     entry, mid = sign * signal["entry"], sign * signal["midpoint"]
-    stop, target, best = entry - 30, entry + 80, entry
+    stop, target, best = entry - 30, entry + 100, entry
     trailing = False
     for j in range(i + 1, min(len(bars), i + 61)):
         bar = bars[j]
