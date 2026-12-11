@@ -170,7 +170,7 @@ def midpoint_closed_bars(day: str, cutoff: datetime, *, fetch: bool = True) -> p
 def refresh_midpoint_confirmation() -> str:
     """Regenerate the first-entry paper backtest in its own ledger."""
     from tempfile import NamedTemporaryFile
-    from strategies.midpoint_scalper import midpoint_entry_signal, midpoint_trade_exit
+    from strategies.midpoint_scalper import midpoint_entry_signal, midpoint_trade_exit, midpoint_day_trades
 
     directory = ROOT / "captured_data" / "dhan_nifty50" / "1min"
     sources = sorted(directory.glob("NIFTY_1min_*.csv"))
@@ -196,23 +196,22 @@ def refresh_midpoint_confirmation() -> str:
     rows = []
     for date, frame in sessions.items():
         bars = frame[["hm", "open", "high", "low", "close"]].to_dict("records")
-        entry = midpoint_entry_signal(bars)
-        outcome = midpoint_trade_exit(bars, entry) if entry else None
-        if not outcome:
-            continue
-        index, price, reason = outcome
-        sign = entry["sign"]
-        price_gap = sign * min(sign * price, sign * bars[index]["open"]) if reason.endswith("STOP") else price
-        rows.append({
-            "date": date, "side": "LONG" if sign == 1 else "SHORT", "entry_time": entry["hm"],
-            "entry_price": round(entry["entry"], 2), "sl": round(entry["entry"] - sign * 30, 2),
-            "target": round(entry["entry"] + sign * 100, 2), "exit_time": bars[index]["hm"],
-            "exit_price": round(price, 2), "reason": f"{entry['kind']}:{reason}",
-            "pnl_points": round(sign * (price - entry["entry"]), 2),
-            "gap_points": round(sign * (price_gap - entry["entry"]), 2),
-            "mid": entry["midpoint"], "range_high": entry["range_high"], "range_low": entry["range_low"],
-            "range_fixed_at": entry["range_fixed_at"],
-        })
+        for entry, outcome in midpoint_day_trades(bars):
+            if not outcome:
+                continue
+            index, price, reason = outcome
+            sign = entry["sign"]
+            price_gap = sign * min(sign * price, sign * bars[index]["open"]) if reason.endswith("STOP") else price
+            rows.append({
+                "date": date, "side": "LONG" if sign == 1 else "SHORT", "entry_time": entry["hm"],
+                "entry_price": round(entry["entry"], 2), "sl": round(entry["entry"] - sign * 30, 2),
+                "target": round(entry["entry"] + sign * 100, 2), "exit_time": bars[index]["hm"],
+                "exit_price": round(price, 2), "reason": f"{entry['kind']}:{reason}",
+                "pnl_points": round(sign * (price - entry["entry"]), 2),
+                "gap_points": round(sign * (price_gap - entry["entry"]), 2),
+                "mid": entry["midpoint"], "range_high": entry["range_high"], "range_low": entry["range_low"],
+                "range_fixed_at": entry["range_fixed_at"],
+            })
     if not rows:
         raise ValueError("No completed 50% Midpoint confirmation trades found")
     with NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=MIDPOINT_CONFIRMATION_CSV.parent, delete=False) as file:

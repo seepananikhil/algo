@@ -162,3 +162,122 @@ def midpoint_trade_exit(bars, signal):
                 candidate = best - 10
             stop = max(stop, entry + 5, candidate)
     return None
+
+
+def _exit_index(bars, signal, sl_pts=30.0, target_pts=100.0):
+    """Index of the exit bar under midpoint_trade_exit's rules (SL30/TGT100 trail)."""
+    i, sign = signal["index"], signal["sign"]
+    entry, mid = sign * signal["entry"], sign * signal["midpoint"]
+    stop, target, best = entry - sl_pts, entry + target_pts, entry
+    for j in range(i + 1, min(len(bars), i + 61)):
+        bar = bars[j]
+        adverse = bar["low"] if sign == 1 else -bar["high"]
+        favorable = bar["high"] if sign == 1 else -bar["low"]
+        if adverse <= stop or favorable >= target or j == i + 60:
+            return j
+        best = max(best, favorable)
+        if best - entry >= 18:
+            stop = max(stop, min(entry + 5, mid - 3))
+        if best - entry >= 25:
+            if best - entry >= 45:
+                cand = best - 4
+            elif j >= i + 6:
+                cand = min(min(b["low"] if sign == 1 else -b["high"] for b in bars[j - 5:j + 1]) - 2, best - 8)
+            else:
+                cand = best - 10
+            stop = max(stop, entry + 5, cand)
+    return i
+
+
+def _scan_same_range(bars, start, sign, midpoint, range_high, range_low):
+    """Next BOUNCE/IMP trigger in the already-fixed range for follow-up phases."""
+    buf = midpoint_strategy.MIDPOINT_BUFFER_POINTS
+    for i in range(start, len(bars)):
+        bar = bars[i]
+        if bar["hm"] > "10:00":
+            break
+        near = bar["low"] if sign == 1 else -bar["high"]
+        prev = bars[i - 1]
+        prev_near = prev["low"] if sign == 1 else -prev["high"]
+        opening, close = sign * bar["open"], sign * bar["close"]
+        smid = sign * midpoint
+        if close > max(smid, opening) and (near <= smid + 3 or smid - 10 <= prev_near <= smid + 3):
+            if bar["hm"] > "09:35" and not (sign * bar["close"] - sign * midpoint > buf):
+                return None
+            return {"index": i, "sign": sign, "entry": bar["close"], "midpoint": midpoint,
+                    "hm": bar["hm"], "kind": "BOUNCE",
+                    "range_high": range_high, "range_low": range_low,
+                    "range_fixed_at": bars[0]["hm"]}
+        spread = max(0.01, bar["high"] - bar["low"])
+        edge = range_high if sign == 1 else -range_low
+        if bar["hm"] <= "09:35" and close > max(edge, opening):
+            width = range_high - range_low
+            if width <= 70 and (close - opening) / spread >= 0.50 and (edge - close) / spread <= 0.15:
+                if bar["hm"] > "09:35" and not (sign * bar["close"] - sign * midpoint > buf):
+                    return None
+                return {"index": i, "sign": sign, "entry": bar["close"], "midpoint": midpoint,
+                        "hm": bar["hm"], "kind": "IMP_BO",
+                        "range_high": range_high, "range_low": range_low,
+                        "range_fixed_at": bars[0]["hm"]}
+            if width > 70 and close - opening >= 15 and (edge - close) / spread <= 0.10:
+                if bar["hm"] > "09:35" and not (sign * bar["close"] - sign * midpoint > buf):
+                    return None
+                return {"index": i, "sign": sign, "entry": bar["close"], "midpoint": midpoint,
+                        "hm": bar["hm"], "kind": "IMP_BO_GT70",
+                        "range_high": range_high, "range_low": range_low,
+                        "range_fixed_at": bars[0]["hm"]}
+    return None
+
+
+def midpoint_day_trades(bars):
+    """Full-day phase machine: first entry, then SL_FLIP / REENTRY / REV2 / REV3 follow-ups.
+
+    - STOP exit  -> immediate opposite-side flip at the stop bar's close (SL_FLIP);
+      if the flip also stops, rescan the same range for the flip-back entry (REV3).
+    - TRAIL/TARGET/TIME exit -> rescan same range (same side = REENTRY, opposite = REV2).
+    Max 3 trades/day. Late (>09:35) follow-ups must close beyond the midpoint buffer.
+    Returns list of (signal_dict_with_kind, exit_outcome_or_None).
+    """
+    out = []
+    sig = midpoint_entry_signal(bars)
+    if not sig:
+        return out
+    ex = midpoint_trade_exit(bars, sig)
+    if not ex:
+        return out
+    out.append(({**sig, "kind": sig["kind"]}, ex))
+    range_high = max(c["high"] for c in bars[:sig["index"] + 1])
+    range_low = min(c["low"] for c in bars[:sig["index"] + 1])
+    buf = midpoint_strategy.MIDPOINT_BUFFER_POINTS
+    phase = 1
+    while phase < 3 and len(out) < 3:
+        psig, pex = out[-1]
+        pidx, pprice, preason = pex
+        psign = psig["sign"]
+        mid = psig["midpoint"]
+        if preason == "STOP" and phase == 1:
+            bar = bars[pidx]
+            if bar["hm"] > "09:35" and not (-psign * bar["close"] + psign * mid > buf):
+                break
+            s2 = {"index": pidx, "sign": -psign, "entry": bar["close"], "midpoint": mid,
+                  "hm": bar["hm"], "kind": "SL_FLIP",
+                  "range_high": range_high, "range_low": range_low,
+                  "range_fixed_at": bars[0]["hm"]}
+        elif preason == "STOP":
+            s2 = _scan_same_range(bars, pidx + 1, -psign, mid, range_high, range_low)
+            if not s2:
+                break
+            s2 = {**s2, "kind": "REV3"}
+        else:
+            s2 = _scan_same_range(bars, pidx + 1, psign, mid, range_high, range_low)
+            if s2 is None:
+                s2 = _scan_same_range(bars, pidx + 1, -psign, mid, range_high, range_low)
+            if not s2:
+                break
+            s2 = {**s2, "kind": "REENTRY" if s2["sign"] == psign else "REV2"}
+        ex2 = midpoint_trade_exit(bars, s2)
+        if not ex2:
+            break
+        out.append((s2, ex2))
+        phase += 1
+    return out
