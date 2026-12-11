@@ -379,7 +379,6 @@ export function BacktestPage() {
     if (saved === "stats" || saved === "terminal") return saved
     return "stats"
   })
-  const [midpointView, setMidpointView] = useState<"confirmation" | "saved">("confirmation")
   const [sessionSymbol, setSessionSymbol] = useState<"NIFTY" | "SENSEX" | null>(null)
   const [sessionInstrumentTab, setSessionInstrumentTab] = useState<"ALL" | "NIFTY" | "SENSEX">("ALL")
   const [monthlyInstrument, setMonthlyInstrument] = useState<"ALL" | "NIFTY" | "SENSEX">("ALL")
@@ -395,7 +394,7 @@ export function BacktestPage() {
     } else if (mainStrategy === "the_scalper") {
       if (scalperSubTab === "overall") return "/api/backtest?strategy=the_scalper_portfolio"
       if (scalperSubTab === "ema_15m") return "/api/backtest?strategy=the_scalper_15m_ema"
-      if (scalperSubTab === "midpoint") return "/api/backtest?strategy=" + (midpointView === "confirmation" ? "midpoint_confirmation" : "midpoint")
+      if (scalperSubTab === "midpoint") return "/api/backtest?strategy=midpoint_confirmation"
       if (scalperSubTab === "key_levels") return "/api/backtest?strategy=the_scalper_key_levels"
       return "/api/backtest?strategy=the_scalper_all"
     } else if (mainStrategy === "pivot_runner") {
@@ -403,7 +402,7 @@ export function BacktestPage() {
     } else {
       return "/api/backtest?strategy=vix_trap_all"
     }
-  }, [mainStrategy, scalperSubTab, midpointView])
+  }, [mainStrategy, scalperSubTab])
 
   const { data: raw, loading, error, reload } = usePoll<Backtest>(apiUrl, 0)
   const [isSyncing, setIsSyncing] = useState(false)
@@ -559,7 +558,7 @@ export function BacktestPage() {
       return activeChartSymbol === "SENSEX" ? "sensex_runner" : "trend_runner"
     } else if (mainStrategy === "the_scalper") {
       if (scalperSubTab === "ema_15m") return "the_scalper_15m_ema"
-      if (scalperSubTab === "midpoint") return midpointView === "confirmation" ? "midpoint_confirmation" : "midpoint"
+      if (scalperSubTab === "midpoint") return "midpoint_confirmation"
       if (scalperSubTab === "key_levels") return activeChartSymbol === "SENSEX" ? "sensex_key_levels" : "nifty_key_levels"
       if (scalperSubTab === "overall") {
         const lbl = String((activeTrade as any)?.strategy_label || "").toLowerCase()
@@ -572,7 +571,7 @@ export function BacktestPage() {
     } else {
       return activeChartSymbol === "SENSEX" ? "sensex_vix_divergence" : "vix_divergence"
     }
-  }, [mainStrategy, scalperSubTab, midpointView, activeChartSymbol, activeTrade])
+  }, [mainStrategy, scalperSubTab, activeChartSymbol, activeTrade])
 
   const sessionNetPts = useMemo(() => {
     return filteredPickedTrades.reduce((acc, t) => acc + (t.pnl_points ?? 0), 0)
@@ -969,20 +968,6 @@ export function BacktestPage() {
                 </button>
               ))}
             </div>
-          )}
-          {mainStrategy === "the_scalper" && scalperSubTab === "midpoint" && (
-            <select
-              aria-label="Midpoint trade history"
-              className="rounded-lg border border-border/40 bg-muted/30 px-2 py-1 text-xs"
-              value={midpointView}
-              onChange={(event) => {
-                setMidpointView(event.target.value === "saved" ? "saved" : "confirmation")
-                setSelectedTradeIndex(0)
-              }}
-            >
-              <option value="confirmation">Current rules · first trades</option>
-              <option value="saved">Saved trades</option>
-            </select>
           )}
         </div>
 

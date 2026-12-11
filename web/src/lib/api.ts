@@ -713,8 +713,46 @@ export type PaperTrade = {
 export type KeyLevelDay = any
 export type KeyLevelReport = any
 export type Settings = any
-export type ManualOrderResult = any
-export type ManualTradingSnapshot = any
+export type ManualOrderResult = {
+  ok?: boolean
+  action?: string
+  symbol?: string
+  qty?: number
+  order_id?: string | number
+  [key: string]: unknown
+}
+
+export type ManualBrokerPosition = {
+  symbol: string
+  net_qty: number
+  lot_size: number
+  average_price: number
+  pnl: number
+  [key: string]: unknown
+}
+
+export type ManualBrokerOrder = {
+  id: string | number
+  time: string
+  symbol: string
+  side: number
+  qty?: number
+  filled_qty?: number
+  status: string
+  traded_price?: number
+  [key: string]: unknown
+}
+
+export type ManualTradingSnapshot = {
+  ok?: boolean
+  updated_at?: string
+  order_window_open: boolean
+  kill_switch?: boolean
+  account_pnl: { realized: number; unrealized: number; total?: number }
+  positions: ManualBrokerPosition[]
+  orders: ManualBrokerOrder[]
+  [key: string]: unknown
+}
 
 export type CompressionBox = {
   box_id: string
