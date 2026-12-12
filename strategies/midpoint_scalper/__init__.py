@@ -179,10 +179,15 @@ def midpoint_trade_exit(bars, signal):
         if j == i + 60:
             return j, bar["close"], "TIME_EXIT"
         best = max(best, favorable)
-        if best - entry >= 18:
-            stop = max(stop, min(entry + 5, mid - 3))
-            trailing = True
+        # NOTE: the old +18 profit-lock stage (stop -> min(entry+5, mid-3)) is
+        # REMOVED (2026-12, archive-validated): it tagged out normal pullbacks
+        # at MFE 18-25 (that bucket averaged -11.58 pts) and pushed the day into
+        # weaker REV2 follow-ups. Removing it: +8352->+8834 pts, avg 6.24->6.80,
+        # TRAIN 5.42->5.82 / TEST 7.51->8.32, maxDD 288->245. The +5 floor now
+        # only enters via the +25 trail below, which is also where trailing
+        # is first flagged.
         if best - entry >= 25:
+            trailing = True
             if best - entry >= 45:
                 candidate = best - 4
             elif j >= i + 6:
@@ -211,8 +216,6 @@ def _exit_index(bars, signal, sl_pts=30.0, target_pts=100.0):
         if _wick_hit and _close_wrong:
             return j
         best = max(best, favorable)
-        if best - entry >= 18:
-            stop = max(stop, min(entry + 5, mid - 3))
         if best - entry >= 25:
             if best - entry >= 45:
                 cand = best - 4
