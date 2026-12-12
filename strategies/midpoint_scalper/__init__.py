@@ -303,12 +303,27 @@ def _wide_range_delayed_signal(bars):
             "range_fixed_at": first["hm"]}
 
 
+def _immediate_flip_signal(bars, exit_index, sign, midpoint, range_high, range_low, kind):
+    """Opposite-side entry at the exit bar's close, or None if the late buffer
+    guard (>09:35 must close beyond MIDPOINT_BUFFER_POINTS) rejects it."""
+    bar = bars[exit_index]
+    buf = midpoint_strategy.MIDPOINT_BUFFER_POINTS
+    if bar["hm"] > "09:35" and not (-sign * bar["close"] + sign * midpoint > buf):
+        return None
+    return {"index": exit_index, "sign": -sign, "entry": bar["close"], "midpoint": midpoint,
+            "hm": bar["hm"], "kind": kind,
+            "range_high": range_high, "range_low": range_low,
+            "range_fixed_at": bars[0]["hm"]}
+
+
 def midpoint_day_trades(bars):
-    """Full-day phase machine: first entry, then SL_FLIP / REENTRY / REV2 / REV3 follow-ups.
+    """Full-day phase machine: first entry, then SL_FLIP / TRAIL_FLIP / REENTRY / REV2 / REV3.
 
     - STOP exit  -> immediate opposite-side flip at the stop bar's close (SL_FLIP);
       if the flip also stops, rescan the same range for the flip-back entry (REV3).
-    - TRAIL/TARGET/TIME exit -> rescan same range (same side = REENTRY, opposite = REV2).
+    - TRAIL_STOP exit -> immediate opposite-side flip at the exit bar's close
+      (TRAIL_FLIP, archive-validated 2026-12: ~+11k pts vs REV2 rescan).
+    - TARGET/TIME_EXIT end the day (23-Nov: single ride, no re-entries).
     Max 3 trades/day. Late (>09:35) follow-ups must close beyond the midpoint buffer.
     Returns list of (signal_dict_with_kind, exit_outcome_or_None).
     """
@@ -338,21 +353,23 @@ def midpoint_day_trades(bars):
         psign = psig["sign"]
         mid = psig["midpoint"]
         if preason == "STOP" and phase == 1:
-            bar = bars[pidx]
-            if bar["hm"] > "09:35" and not (-psign * bar["close"] + psign * mid > buf):
+            s2 = _immediate_flip_signal(bars, pidx, psign, mid, range_high, range_low, "SL_FLIP")
+            if not s2:
                 break
-            s2 = {"index": pidx, "sign": -psign, "entry": bar["close"], "midpoint": mid,
-                  "hm": bar["hm"], "kind": "SL_FLIP",
-                  "range_high": range_high, "range_low": range_low,
-                  "range_fixed_at": bars[0]["hm"]}
+        elif preason == "TRAIL_STOP":
+            s2 = _immediate_flip_signal(bars, pidx, psign, mid, range_high, range_low, "TRAIL_FLIP")
+            if not s2:
+                break
         elif preason == "STOP":
             s2 = _scan_same_range(bars, pidx + 1, -psign, mid, range_high, range_low)
             if not s2:
                 break
             s2 = {**s2, "kind": "REV3"}
         elif preason != "TRAIL_STOP":
-            break  # TARGET / TIME_EXIT end the day (23-Nov: single ride, no re-entries)
+            break  # TARGET / TIME_EXIT / MID_WICK_SOFT end the day (23-Nov: single ride, no re-entries)
         else:
+            # Unreachable for TRAIL_STOP (handled above); kept for the
+            # non-first_reverse modes should the trail branch ever change.
             if PHASE_MODE == "first_reverse":
                 # Leaner version: no same-side REENTRY; only opposite-side REV2.
                 s2 = _scan_same_range(bars, pidx + 1, -psign, mid, range_high, range_low)
