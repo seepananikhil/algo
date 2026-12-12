@@ -268,6 +268,8 @@ def midpoint_day_trades(bars):
             if not s2:
                 break
             s2 = {**s2, "kind": "REV3"}
+        elif preason != "TRAIL_STOP":
+            break  # TARGET / TIME_EXIT end the day (23-Nov: single ride, no re-entries)
         else:
             s2 = _scan_same_range(bars, pidx + 1, psign, mid, range_high, range_low)
             if s2 is None:
