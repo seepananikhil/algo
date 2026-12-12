@@ -17,8 +17,8 @@ import backtest_midpoint_strategy
 __all__ = ["midpoint_strategy", "backtest_midpoint_strategy"]
 
 
-def _midpoint_entry_signal_core(bars):
-    """Return the first eligible Scalper entry from the original signal rules."""
+def midpoint_entry_signal(bars):
+    """Return the first eligible Scalper entry from completed minute candles."""
     if len(bars) < 3:
         return None
     first, second, third = bars[:3]
@@ -51,7 +51,6 @@ def _midpoint_entry_signal_core(bars):
         elif second["close"] < opening_mid and third["high"] >= opening_mid - 3:
             if third["close"] < min(opening_mid, third["open"]):
                 return entry_at(2, -1, opening_mid, "BOUNCE")
-
 
     end, sign = None, None
     for i in range(1, min(4, len(bars))):
@@ -131,46 +130,6 @@ def _midpoint_entry_signal_core(bars):
                     return entry_at(i, -sign, midpoint, "BRK_RETEST_REV", end)
                 return None  # late reverse entry did not close beyond buffer -> invalidated
     return None
-
-
-def midpoint_entry_signal(bars):
-    """Return the original entry, or the locked 09:18 delayed-rejection fallback.
-
-    The fallback is deliberately last-resort: it runs only when the original rules find
-    no signal. Bar 2 must close across the opening midpoint; bar 3 may shallowly retest
-    it (close within 0.10pt, poke <=1.5pts); bar 4 must close at least the 5pt midpoint
-    buffer beyond midpoint and through its own open. Entry is bar 4's close (09:18).
-    """
-    signal = _midpoint_entry_signal_core(bars)
-    if signal:
-        return signal
-    if len(bars) < 4:
-        return None
-
-    first, second, third, fourth = bars[:4]
-    range_high, range_low = first["high"], first["low"]
-    if range_high - range_low < 20:
-        return None
-    midpoint = (range_high + range_low) / 2
-    buf = midpoint_strategy.MIDPOINT_BUFFER_POINTS
-
-    if (second["close"] < midpoint
-            and third["close"] <= midpoint + 0.10
-            and third["high"] <= midpoint + 1.5
-            and fourth["close"] < min(midpoint - buf, fourth["open"])):
-        sign = -1
-    elif (second["close"] > midpoint
-            and third["close"] >= midpoint - 0.10
-            and third["low"] >= midpoint - 1.5
-            and fourth["close"] > max(midpoint + buf, fourth["open"])):
-        sign = 1
-    else:
-        return None
-
-    return {"index": 3, "sign": sign, "entry": fourth["close"], "midpoint": midpoint,
-            "hm": fourth["hm"], "kind": "BOUNCE",
-            "range_high": range_high, "range_low": range_low,
-            "range_fixed_at": first["hm"]}
 
 
 def midpoint_trade_exit(bars, signal):
