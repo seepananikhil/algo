@@ -56,11 +56,17 @@ def midpoint_entry_signal(bars):
         return sign * bar["close"] - sign * midpoint > midpoint_strategy.MIDPOINT_BUFFER_POINTS
 
     if high - low >= 20:
+        # Wick-retest entry: bar 3 must touch the midpoint zone (within 3pts) and
+        # CLOSE back beyond midpoint. The old green/red-close rule (close beyond
+        # own open) is intentionally dropped — a long lower wick through midpoint
+        # that closes back above it already shows buyers defending the level
+        # (Dec-7: 09:17 low -5.45 through mid, close +8.65 above -> entry).
+        # Far-entry guard lives in midpoint_day_trades (early BOUNCE dist cap).
         if second["close"] > opening_mid and third["low"] <= opening_mid + 3:
-            if third["close"] > max(opening_mid, third["open"]):
+            if third["close"] > opening_mid:
                 return entry_at(2, 1, opening_mid, "BOUNCE")
         elif second["close"] < opening_mid and third["high"] >= opening_mid - 3:
-            if third["close"] < min(opening_mid, third["open"]):
+            if third["close"] < opening_mid:
                 return entry_at(2, -1, opening_mid, "BOUNCE")
 
     end, sign = None, None
@@ -306,6 +312,12 @@ def midpoint_day_trades(bars):
     out = []
     sig = midpoint_entry_signal(bars) or _wide_range_delayed_signal(bars)
     if not sig:
+        return out
+    # Far-entry guard (user rule): never chase an early BOUNCE entry that closes
+    # >30pts from midpoint — enter on the retest candle itself or let it go.
+    # (Dec-7 old behaviour: 09:18 entry at +31.95 from mid -> now void.
+    #  IMP_BO breakouts are exempt: far entries are by design there.)
+    if sig["kind"] == "BOUNCE" and sig["index"] <= 3 and abs(sig["entry"] - sig["midpoint"]) > 30:
         return out
     ex = midpoint_trade_exit(bars, sig)
     if not ex:
