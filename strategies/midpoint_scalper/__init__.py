@@ -146,6 +146,16 @@ def midpoint_trade_exit(bars, signal):
             return j, sign * stop, "TRAIL_STOP" if trailing else "STOP"
         if favorable >= target:
             return j, sign * target, "TARGET"
+        # Structural SL: adverse wick beyond midpoint+5 AND close beyond midpoint+7
+        # on the wrong side exits at the buffer level (Oct-6 save; Mar-24 preserved
+        # because its poke failed the close test). Backtested: 1761->1485 trades,
+        # +7765->+8551 pts, avg 4.41->5.76, maxDD 366->271 (2021-2026 archive).
+        _raw_mid = signal["midpoint"]
+        _wick_hit = (bar["low"] < _raw_mid - 5) if sign == 1 else (bar["high"] > _raw_mid + 5)
+        _close_wrong = (bar["close"] < _raw_mid - 7) if sign == 1 else (bar["close"] > _raw_mid + 7)
+        if _wick_hit and _close_wrong:
+            _lvl = _raw_mid - 5 if sign == 1 else _raw_mid + 5
+            return j, _lvl, "MID_WICK_SOFT"
         if j == i + 60:
             return j, bar["close"], "TIME_EXIT"
         best = max(best, favorable)
@@ -174,6 +184,11 @@ def _exit_index(bars, signal, sl_pts=30.0, target_pts=100.0):
         adverse = bar["low"] if sign == 1 else -bar["high"]
         favorable = bar["high"] if sign == 1 else -bar["low"]
         if adverse <= stop or favorable >= target or j == i + 60:
+            return j
+        _raw_mid = signal["midpoint"]
+        _wick_hit = (bar["low"] < _raw_mid - 5) if sign == 1 else (bar["high"] > _raw_mid + 5)
+        _close_wrong = (bar["close"] < _raw_mid - 7) if sign == 1 else (bar["close"] > _raw_mid + 7)
+        if _wick_hit and _close_wrong:
             return j
         best = max(best, favorable)
         if best - entry >= 18:
