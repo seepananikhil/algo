@@ -171,10 +171,17 @@ def midpoint_trade_exit(bars, signal):
         # Backtested v2: 1761->1541 trades, +7765->+8918 pts, avg 4.41->5.79,
         # maxDD 366->247 (2021-2026 archive). Supersedes wick5/close7 (+8551).
         _raw_mid = signal["midpoint"]
+        _lvl = _raw_mid - 7 if sign == 1 else _raw_mid + 7
+        # The exit level must actually have been REACHED favourably (entry,
+        # a prior bar, or this bar) before it can be booked as an exit price.
+        # Without this guard a far-from-midpoint entry (e.g. a TRAIL_FLIP)
+        # fires MID_WICK_SOFT on the next bar merely for remaining beyond
+        # mid+-10 and books mid+-7 even though price never traded there
+        # (Dec-02-2026 audit: claimed 25743.67, high was only 25683.70).
+        _reached_mid_exit = max(best, favorable) >= sign * _lvl
         _wick_hit = (bar["low"] < _raw_mid - 7) if sign == 1 else (bar["high"] > _raw_mid + 7)
         _close_wrong = (bar["close"] < _raw_mid - 10) if sign == 1 else (bar["close"] > _raw_mid + 10)
-        if _wick_hit and _close_wrong:
-            _lvl = _raw_mid - 7 if sign == 1 else _raw_mid + 7
+        if _wick_hit and _close_wrong and _reached_mid_exit:
             return j, _lvl, "MID_WICK_SOFT"
         if j == i + 60:
             return j, bar["close"], "TIME_EXIT"
@@ -211,9 +218,11 @@ def _exit_index(bars, signal, sl_pts=30.0, target_pts=100.0):
         if adverse <= stop or favorable >= target or j == i + 60:
             return j
         _raw_mid = signal["midpoint"]
+        _lvl = _raw_mid - 7 if sign == 1 else _raw_mid + 7
+        _reached_mid_exit = max(best, favorable) >= sign * _lvl
         _wick_hit = (bar["low"] < _raw_mid - 7) if sign == 1 else (bar["high"] > _raw_mid + 7)
         _close_wrong = (bar["close"] < _raw_mid - 10) if sign == 1 else (bar["close"] > _raw_mid + 10)
-        if _wick_hit and _close_wrong:
+        if _wick_hit and _close_wrong and _reached_mid_exit:
             return j
         best = max(best, favorable)
         if best - entry >= 25:
@@ -317,12 +326,16 @@ def _immediate_flip_signal(bars, exit_index, sign, midpoint, range_high, range_l
 
 
 def midpoint_day_trades(bars):
-    """Full-day phase machine: first entry, then SL_FLIP / TRAIL_FLIP / REENTRY / REV2 / REV3.
+    """Full-day phase machine: first entry, then SL_FLIP / REENTRY / REV2 / REV3 follow-ups.
 
     - STOP exit  -> immediate opposite-side flip at the stop bar's close (SL_FLIP);
       if the flip also stops, rescan the same range for the flip-back entry (REV3).
-    - TRAIL_STOP exit -> immediate opposite-side flip at the exit bar's close
-      (TRAIL_FLIP, archive-validated 2026-12: ~+11k pts vs REV2 rescan).
+    - TRAIL_STOP exit -> rescan same range (same side = REENTRY, opposite = REV2).
+      NOTE: an immediate flip on TRAIL_STOP (TRAIL_FLIP) was tested 2026-12 and
+      REMOVED: its apparent edge was an unreachable MID_WICK_SOFT exit bug
+      (booking mid+-7 without price trading there). With the reachable guard in
+      midpoint_trade_exit/_exit_index, flips average only +3.96 pts and lose on
+      avg/trade in both splits vs the REV2 rescan — no validated subset.
     - TARGET/TIME_EXIT end the day (23-Nov: single ride, no re-entries).
     Max 3 trades/day. Late (>09:35) follow-ups must close beyond the midpoint buffer.
     Returns list of (signal_dict_with_kind, exit_outcome_or_None).
@@ -356,10 +369,6 @@ def midpoint_day_trades(bars):
             s2 = _immediate_flip_signal(bars, pidx, psign, mid, range_high, range_low, "SL_FLIP")
             if not s2:
                 break
-        elif preason == "TRAIL_STOP":
-            s2 = _immediate_flip_signal(bars, pidx, psign, mid, range_high, range_low, "TRAIL_FLIP")
-            if not s2:
-                break
         elif preason == "STOP":
             s2 = _scan_same_range(bars, pidx + 1, -psign, mid, range_high, range_low)
             if not s2:
@@ -368,8 +377,6 @@ def midpoint_day_trades(bars):
         elif preason != "TRAIL_STOP":
             break  # TARGET / TIME_EXIT / MID_WICK_SOFT end the day (23-Nov: single ride, no re-entries)
         else:
-            # Unreachable for TRAIL_STOP (handled above); kept for the
-            # non-first_reverse modes should the trail branch ever change.
             if PHASE_MODE == "first_reverse":
                 # Leaner version: no same-side REENTRY; only opposite-side REV2.
                 s2 = _scan_same_range(bars, pidx + 1, -psign, mid, range_high, range_low)
