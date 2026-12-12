@@ -16,6 +16,17 @@ import backtest_midpoint_strategy
 
 __all__ = ["midpoint_strategy", "backtest_midpoint_strategy"]
 
+# ---------------------------------------------------------------------------
+# Phase mode (version switch — rules are never deleted, only gated here):
+#   "all"           : SL_FLIP + REENTRY + REV2 + REV3 (shipped default, v2)
+#   "first_reverse" : SL_FLIP + REV2 + REV3, no same-side REENTRY (leaner)
+#   "first_only"    : first trade of the day only
+# Flip this one line to change behaviour; restart app_server to apply live.
+# Backtest (2021-12..2026-12): all=1541tr/+8918pts/dd247 | first_reverse=
+# 1341tr/+8223pts/dd194 | first_only=982tr/+5030pts/dd201.
+# ---------------------------------------------------------------------------
+PHASE_MODE = "first_reverse"
+
 
 def midpoint_entry_signal(bars):
     """Return the first eligible Scalper entry from completed minute candles."""
@@ -300,6 +311,8 @@ def midpoint_day_trades(bars):
     if not ex:
         return out
     out.append(({**sig, "kind": sig["kind"]}, ex))
+    if PHASE_MODE == "first_only":
+        return out
     range_high = max(c["high"] for c in bars[:sig["index"] + 1])
     range_low = min(c["low"] for c in bars[:sig["index"] + 1])
     buf = midpoint_strategy.MIDPOINT_BUFFER_POINTS
@@ -325,12 +338,19 @@ def midpoint_day_trades(bars):
         elif preason != "TRAIL_STOP":
             break  # TARGET / TIME_EXIT end the day (23-Nov: single ride, no re-entries)
         else:
-            s2 = _scan_same_range(bars, pidx + 1, psign, mid, range_high, range_low)
-            if s2 is None:
+            if PHASE_MODE == "first_reverse":
+                # Leaner version: no same-side REENTRY; only opposite-side REV2.
                 s2 = _scan_same_range(bars, pidx + 1, -psign, mid, range_high, range_low)
-            if not s2:
-                break
-            s2 = {**s2, "kind": "REENTRY" if s2["sign"] == psign else "REV2"}
+                if not s2:
+                    break
+                s2 = {**s2, "kind": "REV2"}
+            else:
+                s2 = _scan_same_range(bars, pidx + 1, psign, mid, range_high, range_low)
+                if s2 is None:
+                    s2 = _scan_same_range(bars, pidx + 1, -psign, mid, range_high, range_low)
+                if not s2:
+                    break
+                s2 = {**s2, "kind": "REENTRY" if s2["sign"] == psign else "REV2"}
         ex2 = midpoint_trade_exit(bars, s2)
         if not ex2:
             break
