@@ -146,15 +146,18 @@ def midpoint_trade_exit(bars, signal):
             return j, sign * stop, "TRAIL_STOP" if trailing else "STOP"
         if favorable >= target:
             return j, sign * target, "TARGET"
-        # Structural SL: adverse wick beyond midpoint+5 AND close beyond midpoint+7
-        # on the wrong side exits at the buffer level (Oct-6 save; Mar-24 preserved
-        # because its poke failed the close test). Backtested: 1761->1485 trades,
-        # +7765->+8551 pts, avg 4.41->5.76, maxDD 366->271 (2021-2026 archive).
+        # Structural SL: adverse wick beyond midpoint+7 AND close beyond midpoint+10
+        # on the wrong side exits at the wick-buffer level. Two buffers by design:
+        # wick7 = how far price spikes THROUGH midpoint (intrusion depth),
+        # close10 = how far the candle must SETTLE beyond midpoint (confirmation).
+        # A poke without settlement (Mar-24) survives; poke+settle (Oct-6) exits.
+        # Backtested v2: 1761->1541 trades, +7765->+8918 pts, avg 4.41->5.79,
+        # maxDD 366->247 (2021-2026 archive). Supersedes wick5/close7 (+8551).
         _raw_mid = signal["midpoint"]
-        _wick_hit = (bar["low"] < _raw_mid - 5) if sign == 1 else (bar["high"] > _raw_mid + 5)
-        _close_wrong = (bar["close"] < _raw_mid - 7) if sign == 1 else (bar["close"] > _raw_mid + 7)
+        _wick_hit = (bar["low"] < _raw_mid - 7) if sign == 1 else (bar["high"] > _raw_mid + 7)
+        _close_wrong = (bar["close"] < _raw_mid - 10) if sign == 1 else (bar["close"] > _raw_mid + 10)
         if _wick_hit and _close_wrong:
-            _lvl = _raw_mid - 5 if sign == 1 else _raw_mid + 5
+            _lvl = _raw_mid - 7 if sign == 1 else _raw_mid + 7
             return j, _lvl, "MID_WICK_SOFT"
         if j == i + 60:
             return j, bar["close"], "TIME_EXIT"
@@ -186,8 +189,8 @@ def _exit_index(bars, signal, sl_pts=30.0, target_pts=100.0):
         if adverse <= stop or favorable >= target or j == i + 60:
             return j
         _raw_mid = signal["midpoint"]
-        _wick_hit = (bar["low"] < _raw_mid - 5) if sign == 1 else (bar["high"] > _raw_mid + 5)
-        _close_wrong = (bar["close"] < _raw_mid - 7) if sign == 1 else (bar["close"] > _raw_mid + 7)
+        _wick_hit = (bar["low"] < _raw_mid - 7) if sign == 1 else (bar["high"] > _raw_mid + 7)
+        _close_wrong = (bar["close"] < _raw_mid - 10) if sign == 1 else (bar["close"] > _raw_mid + 10)
         if _wick_hit and _close_wrong:
             return j
         best = max(best, favorable)
