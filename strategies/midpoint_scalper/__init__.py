@@ -229,6 +229,42 @@ def _scan_same_range(bars, start, sign, midpoint, range_high, range_low):
     return None
 
 
+def _wide_range_delayed_signal(bars):
+    """09:18 delayed-rejection fallback, wide ranges only (opening range > 60pts).
+
+    Backtested gate (2021-12..2026-12 archive, first-trade only): added 47 trades,
+    +450.7 pts (TRAIN +5.59 avg n=14, TEST +11.29 avg n=33) vs the ungated variant's
+    -101.35 pts. Only consulted when the core engine finds no signal, so existing
+    entries are never displaced. Feb-26 (range 43.35) correctly stays excluded.
+    """
+    if len(bars) < 4:
+        return None
+    first, second, third, fourth = bars[:4]
+    range_high, range_low = first["high"], first["low"]
+    if range_high - range_low <= 60:
+        return None
+    midpoint = (range_high + range_low) / 2
+    buf = midpoint_strategy.MIDPOINT_BUFFER_POINTS
+    if (second["close"] < midpoint
+            and third["close"] <= midpoint + 0.10
+            and third["high"] <= midpoint + 1.5
+            and fourth["close"] <= midpoint - buf
+            and fourth["close"] < fourth["open"]):
+        sign = -1
+    elif (second["close"] > midpoint
+            and third["close"] >= midpoint - 0.10
+            and third["low"] >= midpoint - 1.5
+            and fourth["close"] >= midpoint + buf
+            and fourth["close"] > fourth["open"]):
+        sign = 1
+    else:
+        return None
+    return {"index": 3, "sign": sign, "entry": fourth["close"], "midpoint": midpoint,
+            "hm": fourth["hm"], "kind": "BOUNCE",
+            "range_high": range_high, "range_low": range_low,
+            "range_fixed_at": first["hm"]}
+
+
 def midpoint_day_trades(bars):
     """Full-day phase machine: first entry, then SL_FLIP / REENTRY / REV2 / REV3 follow-ups.
 
@@ -239,7 +275,7 @@ def midpoint_day_trades(bars):
     Returns list of (signal_dict_with_kind, exit_outcome_or_None).
     """
     out = []
-    sig = midpoint_entry_signal(bars)
+    sig = midpoint_entry_signal(bars) or _wide_range_delayed_signal(bars)
     if not sig:
         return out
     ex = midpoint_trade_exit(bars, sig)
